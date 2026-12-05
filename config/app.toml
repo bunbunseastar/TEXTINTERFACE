@@ -1,0 +1,168 @@
+# ATI 程序配置。路径均相对于项目根目录。
+# 未知的键会被视为错误（防止拼写错误悄悄失效）。
+
+[app]
+name = "Augustine — Text Interface"
+character = "example"          # 用哪个人设（characters/ 下的文件夹名）。「设置」→「人设」里选的优先
+
+[window]
+title = "Augustine"
+# 初始尺寸，暂定 360 × 240 像素
+width = 360
+height = 240
+# 用户能把窗口缩到多小
+min_width = 240
+min_height = 140
+# 启动时是否置顶。运行中可以在托盘菜单或窗口右键菜单里切换
+always_on_top = false
+# 点击关闭按钮时隐藏到系统托盘而不是退出。退出请用托盘菜单的「退出」
+close_to_tray = true
+animation_ms = 400            # 她移动窗口、调整大小时的动画时长（毫秒）。0 表示直接跳到目标位置
+history_on_start = 100        # 启动时恢复的文字条数、图片张数各自的上限（需长期记忆）；0 表示都不放回
+remember_layout = true        # 退出时记下窗口的位置、大小和她的字号，下次启动时恢复。false 表示每次都按上面的 width、height 和 [appearance] 的 font_size
+
+[appearance]
+background = "#101411"
+text_color = "#b8e6bd"        # 角色文字
+user_text_color = "#7f9488"   # 你输入的文字
+notice_color = "#5d6b63"      # 程序提示（例如测试后端说明）
+title_bar_color = "#1b211d"   # 标题栏（Windows 11 生效，其他系统保持默认外观）
+title_bar_text_color = "#d5dfd8"
+font_families = ["Cascadia Mono", "Consolas", "Microsoft YaHei UI"]
+font_size = 11                # 单位：pt
+cursor_blink_ms = 530
+history_max_lines = 5000      # 窗口里最多保留多少行历史文字
+blank_line_after_seconds = 60 # 新的一段文字和上一段隔了这么多秒以上时，中间空一行（0 表示不空行）
+
+[typing]
+chars_per_second = 12         # 逐字输出的默认速度（每秒几个字）
+
+[agent]
+max_history_turns = 30        # 每次最多把最近多少轮对话交给模型
+max_history_chars = 24000     # 交给模型的近期对话总长度上限（字符）
+max_retries = 2               # 模型调用失败或输出无效时，最多再试几次（上限 5）
+retry_backoff_seconds = 1.5   # 网络类失败后等多久再试。每多试一次，等待时间翻倍
+max_actions_per_decision = 20 # 模型一次决定里最多可以有多少个动作
+max_model_calls_per_minute = 20  # 每分钟最多调用模型多少次（包括重试）
+reply_delay_seconds = 3        # 收到你的消息后先等几秒再回：这期间你又发了、或者还在输入框里打字，她就接着等，
+                               # 最后把连着发的几条合在一起看、一起回。0 表示收到就马上回
+max_reply_delay_seconds = 60   # 从第一条算起最多等几秒：你一直在打字也不再等下去。
+                               # 她还在想、还没开口时你又发了，她会放下这次、合在一起重新想；从第一条算起超过这么久就不再重来
+
+[autonomy]
+# 自主活动：你不说话的时候，她什么时候醒来、一天最多醒来几次。
+# 这里是默认值。开发者面板「自主活动」一页里保存的设置会覆盖它们（存在 data/autonomy.json）。
+# 托盘菜单里也可以随时关闭自主活动、开启免打扰或暂停。
+enabled = true                  # 是否开启自主活动。关闭后她只回应你的消息
+wake_on_start = true            # 程序启动时让她醒来一次（计入每日次数）
+prefer_window_expression = true # 自己醒来时，多用字号、字色和窗口大小表达；不增加唤醒次数
+min_wake_seconds = 60           # 两次自主唤醒之间最短间隔（秒）。她建议得更短时按这个算
+max_wake_seconds = 3600         # 最长间隔（秒）。她建议得更长时按这个算
+default_wake_seconds = 300      # 她没有建议时的间隔（秒）
+daily_call_budget = 150         # 每天最多自主调用模型多少次（回应你的消息不算在内）。0 表示不限制
+window_event_delay_seconds = 3  # 你调整窗口后等几秒再告诉她（这期间的多次调整合并成一次）
+
+[memory]
+# 长期记忆：保存在 data/memory.sqlite3。关掉程序再打开，她还记得。
+enabled = true                  # 关闭后重启就什么都不记得了（数据库不会被删除）
+consolidate = true              # 空闲时单独调用模型，把最近的经历整理成长期记忆、总结经验
+extract_after_events = 8        # 攒够多少个新事件整理一次记忆
+reflect_after_actions = 15      # 攒够多少个新动作总结一次经验
+max_events_per_run = 40         # 一次最多整理多少个事件
+idle_delay_seconds = 30         # 她空闲多少秒之后才开始整理
+max_calls_per_day = 24          # 每天最多为整理记忆调用模型多少次
+backup_on_start = true          # 每次启动时自动备份一次记忆（保留最近 10 份，在 data/backups）
+user_name = "用户"              # 人设的 persona.toml 没写 user_name 时，她记下的记忆里你写成什么
+self_name = "我"                # 人设的 persona.toml 没写 self_name 时，她记下的记忆里她自己写成什么
+# 按意思想起来（向量）：要在「模型配置」里给「记忆库向量」选一个向量模型才有用；没选时只按字面找，和以前一样。
+semantic_search = true          # 关掉就只按字面找
+embedding_dimensions = 0        # 向量的长度，0 表示用模型自己的默认值。改了之后全部要重新算（程序会在后台自己算）
+max_embedding_requests_per_day = 2000  # 每天最多向向量模型发多少次请求（算一批记忆一次，每次想起来一次）
+semantic_wait_seconds = 4       # 回话前最多等几秒把话题算成向量，等不到这一次就只按字面
+# 想起一条记忆时的打分：意思相近、字面相同、重要程度、可信度、新近各占多少
+recall_weight_semantic = 0.45
+recall_weight_literal = 0.2
+recall_weight_importance = 0.15
+recall_weight_confidence = 0.1
+recall_weight_recency = 0.1
+recall_weight_strength = 0.1    # 记忆强度：常想起、常提起的强，很久没碰的弱
+recall_weight_emotion = 0.05    # 情绪强的事更容易想起来
+# 记忆强度低于这个就变模糊：想起来只有大意，原文还在（「设置」→「记忆」里看得到）。0 表示永远不模糊
+blur_below = 0.3
+# 每天睡一觉：写日记（攒够了写周记、章节）、整理记忆之间的连线、更新记忆强度。调用次数算在 max_calls_per_day 里
+sleep = true
+sleep_hour = 3                  # 过了几点算新的一天、可以睡了（那时程序没开着，就在下次启动以后）
+sleep_after_quiet_hours = 4     # 多少小时没人说话就提前睡（离上一次至少隔 12 小时）。0 表示只按钟点
+# 意思相近的程度（余弦相似度）低于下限当作不相关，高于上限当作完全相关。
+# 默认值按智谱 embedding-3 的评测定的（tools/memory_eval.py）；换了别的向量模型，可以用它重新量一次
+semantic_floor = 0.5
+semantic_ceiling = 0.8
+
+[growth]
+# 自我认识：证据按原始经历的本地日期计数。批准模式在「设置」→「她的变化」里选，默认逐条批准。
+min_memories = 3
+min_days = 2
+max_per_week = 3        # 滚动七天内最多新生效几条
+checkup_days = 30       # 第一次睡觉时做基线体检，之后的最短间隔；0 表示只手动做
+
+[capabilities]
+# 开放给她的能力（在 config/permissions.toml 允许的范围之内）。
+# 这里只是第一次运行时的初始等级；之后在「设置」窗口「能力」一页里开放、收回，存在 data/capabilities.json。
+#   L0 文字通信：打字、一下子写出一段字
+#   L1 自主经验：再加 等待、主动记住、回想、了结待办、自己安排下次醒来的时间（她是真人，本来就会记事）
+#   L2 文字表达：再加 改字号、改文字颜色、清空窗口里的字
+#   L3 窗口身体：再加 调整大小、移动、透明度、最小化、恢复、显示、隐藏窗口
+#   L4 环境感知：再加 观察自己的窗口、看时间、知道电脑前有没有人
+#   L5 互动：再加 给你出选项、画小图（可以设成能点）、收回选项
+#   L6 学习：再加 搜索、读网页（只读）、记下想了解的事、自己去学、不学某件事（还要在「设置」→「上网」里选好搜索服务）
+initial_level = "L5"
+
+[environment]
+# 环境感知。只读「电脑多久没有键盘鼠标操作」，不读按了什么键、不截屏、不录音、不读其他软件。
+idle_detection = true             # 电脑前有人回来时告诉她（需要开放「知道电脑前有没有人」这项能力）
+away_after_seconds = 300          # 多少秒没有键盘鼠标操作，算「电脑前没有人」
+poll_seconds = 5                  # 每隔几秒看一次
+min_seconds_between_returns = 600 # 两次「有人回来了」之间至少隔多少秒
+
+[web]
+# 上网（只读）。她要真的能上网，还要 permissions.toml 允许 web_search / web_read，并且在「设置」→「能力」里开放「学习」（L6）。
+# 下面是默认值；在「设置」→「上网」里改了的保存在 data/web.json，以那里为准。
+search_service = ""               # 搜索服务：deepseek / zhipu / bocha / tavily / brave / searxng；空着表示还没选
+search_base_url = ""              # 改搜索服务的地址（SearXNG 必须填）；空着用默认地址
+max_results = 5                   # 一次搜索最多几条结果（1–10）
+max_searches_per_day = 20         # 每天最多搜几次
+max_reads_per_day = 30            # 每天最多读几个网页
+confirm_before_search = false     # 每次搜索之前先在窗口里问你
+timeout_seconds = 20              # 打开网页、调用搜索服务最多等几秒
+max_page_kb = 2000                # 一个网页最多读多少 KB
+max_page_chars = 12000            # 交给「网页摘录」的正文最多多少字
+max_digest_chars = 1500           # 她看到的摘录最多多少字
+allow_sites = []                  # 只允许去这些网站，例如 ["wikipedia.org", "baike.baidu.com"]；空着表示不限
+deny_sites = []                   # 永远不去这些网站
+private_words = []                # 不能出现在搜索词和网址里的个人信息。建议在「设置」→「上网」里填（保存在数据文件夹）
+use_system_proxy = true           # 使用系统代理设置
+
+[learning]
+# 自主学习。她要真的能学，还要 permissions.toml 允许 start_learning 等动作，并且在「设置」→「能力」里开放「学习」（L6）。
+# 下面是默认值；在「设置」→「她在学什么」里改了的保存在 data/learning.json，以那里为准。
+paused = false                    # 暂停学习
+max_sessions_per_day = 10         # 每天最多学几次
+max_calls_per_session = 8         # 学一次最多调用几次模型（想搜什么、挑网页、每个网页的摘录、写笔记）
+max_searches_per_session = 2      # 学一次最多搜几次
+max_reads_per_session = 3         # 学一次最多读几个网页
+goals_per_night = 3               # 每晚写日记时最多想到几件想了解的事（0 表示不想）
+max_open_goals = 30               # 还没学的事最多留几件
+max_learned_confidence = 0.6      # 网上学来的东西可信度最高多少
+
+[logging]
+level = "INFO"            # DEBUG / INFO / WARNING / ERROR / CRITICAL
+directory = "data/logs"
+filename = "ati.log"
+max_bytes = 1048576       # 单个日志文件上限，超过后轮转
+backup_count = 5
+console = true
+
+[paths]
+data_dir = "data"
+characters_dir = "characters"
+prompts_dir = "prompts"

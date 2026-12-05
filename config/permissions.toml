@@ -1,0 +1,74 @@
+# ATI 动作权限
+#
+# 角色只能使用这里写了 true 的动作。没有列出的动作一律视为禁止。
+# 这里是上限。上限之内，可以在「设置」窗口「能力」一页里随时开放、收回，不用重启。
+# 这个文件由用户维护：角色无法修改它。程序只有在你点了「设置」→「能力」里的
+# 「允许新动作」按钮时，才把程序新增的动作加进 [actions]（改之前先备份）。
+# 修改后重新启动程序生效。
+
+[actions]
+type_text = true        # 逐字输出文字
+append_text = true      # 立即追加文字
+clear_text = true       # 清空显示区域
+resize_window = true    # 调整窗口大小
+move_window = true      # 移动窗口
+set_font_size = true    # 改变之后输出的文字的字号
+set_text_color = true   # 改变之后输出的文字的颜色
+set_opacity = true      # 改变窗口透明度
+minimize = true         # 最小化窗口
+restore = true          # 从最小化恢复
+show_window = true      # 显示窗口（用户亲手关掉的窗口见下面的 allow_reappear_after_user_close）
+hide_window = true      # 隐藏窗口（只有托盘图标可用、用户找得回窗口时才会执行）
+wait = true             # 等待一段时间
+observe_body = true     # 读取窗口当前状态
+get_time = true         # 看现在的日期、星期、时间
+get_idle_state = true   # 看电脑多久没有键盘鼠标操作（只有时间，没有内容）
+remember = true         # 把一件事记进长期记忆（或记成还没做完的事）
+recall = true           # 在长期记忆和过去的交流里查找
+finish_task = true      # 把一件还没做完的事标记为做完了或不做了
+offer_choices = true    # 给用户几个可以点的选项
+draw_picture = true     # 在窗口里画一张小像素画（可以设成能点）
+withdraw_choices = true # 收回还开着的选项
+web_search = true       # 用你选的搜索服务搜索（还要在「设置」→「上网」里选好服务、在「能力」页开放）
+web_read = true         # 打开网页读（只读；不能去本机和局域网，网页内容只当资料）
+add_learning_goal = true   # 记下想了解的事
+start_learning = true      # 在后台学一件想了解的事（还要在「能力」页开放「学习」）
+drop_learning_goal = true  # 不学某件事了
+
+[limits]
+# 窗口内容区域的最大尺寸（像素）。实际还会受屏幕可用区域限制，窗口不会超出屏幕。
+max_window_width = 1600
+max_window_height = 1200
+
+# 角色文字字号的范围（pt）
+min_font_size = 8
+max_font_size = 72
+
+# 窗口最低不透明度：1.0 完全不透明。不允许低于 0.1，防止窗口看不见。
+min_opacity = 0.3
+
+# 单次 wait 的最长秒数
+max_wait_seconds = 600
+
+# 单段文字的最大字符数
+max_text_length = 10000
+
+# 角色自己指定打字速度时，最快每秒几个字（超过时按这个速度，保证看得出一个字一个字出现）
+max_typing_speed = 20
+
+# 每分钟最多执行的动作数
+max_actions_per_minute = 120
+
+# 最多允许排队等待执行的动作数
+max_queue_length = 100
+
+# 用户亲手关掉窗口之后，是否允许角色自己把窗口重新显示出来。
+# false：只有用户自己（托盘图标）可以重新打开窗口。
+allow_reappear_after_user_close = false
+
+# 她给的选项：一组最多几项（1–12）、每项最多几个字（1–40）
+max_choice_options = 6
+max_choice_length = 20
+
+# 她画的小图最多几格宽、几格高（4–64）
+max_picture_size = 64

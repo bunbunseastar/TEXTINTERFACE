@@ -1,0 +1,129 @@
+"""事件与事件总线。
+
+角色的一切活动都从一个事件开始。事件只描述「发生了什么」，由程序根据实际情况写成，
+不包含任何角色台词，也不替角色决定该做什么。
+
+事件分两类：
+
+- 会唤醒角色的事件：程序把它交给模型，由模型决定做什么、要不要保持沉默。
+- 只记录的事件：动作执行完成、程序准备退出。它们不会触发新的模型请求
+  （动作的执行结果会在下一次事件里一并告诉模型），这样不会出现「动作完成 → 调用模型 →
+  又有动作完成 → 又调用模型」的循环。
+
+用户消息不经过调度器，直接交给 Agent，并且优先于一切自主活动。
+"""
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QObject, Signal
+
+log = logging.getLogger("ati.events")
+
+APP_STARTED = "app_started"
+USER_MESSAGE = "user_message"
+SCHEDULED_WAKE = "scheduled_wake"
+ACTION_COMPLETED = "action_completed"
+WINDOW_RESIZED = "window_resized"
+WINDOW_MINIMIZED = "window_minimized"
+WINDOW_RESTORED = "window_restored"
+#: 用户把窗口拖到了别处（只是挪了个地方：不单独唤醒，下一次事件时一并告诉角色）
+WINDOW_MOVED = "window_moved"
+#: 用户拖着窗口来回晃
+WINDOW_SHAKEN = "window_shaken"
+#: 用户在窗口上连着点了好几下
+WINDOW_CLICKED = "window_clicked"
+#: 电脑前从「没有人」变成「有人」（只在开放了 get_idle_state 能力时产生）
+USER_RETURNED = "user_returned"
+#: 到了她记着的某件事的日子（P10，前瞻记忆）
+TASK_DUE = "task_due"
+#: 她在后台学完了一件事（P13，自主学习），或者没学成
+LEARNING_FINISHED = "learning_finished"
+#: 用户给角色开放了新的能力
+CAPABILITY_UNLOCKED = "capability_unlocked"
+#: 用户收回了角色的能力
+CAPABILITY_REVOKED = "capability_revoked"
+APP_SHUTDOWN = "app_shutdown"
+
+#: 给模型看的事件说明
+EVENT_DESCRIPTIONS: dict[str, str] = {
+    APP_STARTED: "程序刚刚启动。",
+    USER_MESSAGE: "用户在窗口里输入了文字并发送。",
+    SCHEDULED_WAKE: "到了自主唤醒的时间。没有用户消息，这次醒来是因为时间到了。",
+    ACTION_COMPLETED: "一批动作执行完毕。",
+    WINDOW_RESIZED: "用户调整了窗口的大小。",
+    WINDOW_MINIMIZED: "用户把窗口最小化了。",
+    WINDOW_RESTORED: "用户把窗口重新显示出来了。",
+    WINDOW_MOVED: "用户把窗口挪了个地方。",
+    WINDOW_SHAKEN: "用户拖着窗口来回晃。",
+    WINDOW_CLICKED: "用户在窗口上连着点了好几下。",
+    USER_RETURNED: "电脑前好像有人回来了。",
+    TASK_DUE: "到了你记着的某件事的日子。说不说、什么时候说、说什么，由你决定。",
+    LEARNING_FINISHED: "你在后台的一次学习结束了。学到的东西已经记进长期记忆；要不要说、什么时候说，由你决定。",
+    CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
+    CAPABILITY_REVOKED: "用户收回了你的一些能力。",
+    APP_SHUTDOWN: "程序准备退出。",
+}
+
+#: 由用户操作窗口引起的事件
+WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WINDOW_MOVED, WINDOW_SHAKEN, WINDOW_CLICKED})
+#: 周围发生的、要告诉角色的事：等一会儿合并成一次唤醒；赶上用户消息时一并告诉她
+OBSERVED_EVENTS = WINDOW_EVENTS | {USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED}
+#: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
+QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED})
+#: 只记录、不唤醒角色的事件
+RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
+#: 多个事件合并成一次唤醒时，用哪一个作为这次唤醒的类型（排在前面的优先）
+WAKE_PRIORITY = (
+    APP_STARTED,
+    TASK_DUE,
+    LEARNING_FINISHED,
+    CAPABILITY_UNLOCKED,
+    WINDOW_RESTORED,
+    WINDOW_MINIMIZED,
+    WINDOW_SHAKEN,
+    WINDOW_CLICKED,
+    WINDOW_RESIZED,
+    USER_RETURNED,
+    CAPABILITY_REVOKED,
+    SCHEDULED_WAKE,
+)
+
+
+@dataclass(frozen=True)
+class Event:
+    """一次事件。"""
+
+    type: str
+    #: 程序写的事实说明（每条一句）。不含用户的原话。
+    details: tuple[str, ...] = ()
+    #: 发生的时间（time.time()）
+    at: float = field(default_factory=time.time)
+
+    @property
+    def wakes(self) -> bool:
+        return self.type not in RECORD_ONLY_EVENTS
+
+
+def primary_type(events: list[Event] | tuple[Event, ...]) -> str:
+    """几个事件合并成一次唤醒时，这次唤醒算作哪一种。"""
+    types = {event.type for event in events}
+    for candidate in WAKE_PRIORITY:
+        if candidate in types:
+            return candidate
+    return events[0].type if events else SCHEDULED_WAKE
+
+
+class EventBus(QObject):
+    """事件总线：各个来源把事件发到这里，关心的部分（调度器、活动记录）自己订阅。
+
+    只在 GUI 主线程中使用。
+    """
+
+    published = Signal(object)
+
+    def publish(self, event: Event) -> None:
+        log.debug("事件：%s %s", event.type, "；".join(event.details))
+        self.published.emit(event)

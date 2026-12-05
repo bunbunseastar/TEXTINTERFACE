@@ -1,0 +1,1595 @@
+"""应用启动流程与各部分的组装。
+
+读取配置 → 启动日志 → 读取角色资料和提示词 → 创建模型后端 →
+创建文字窗口、托盘图标、动作系统和角色核心（Agent）。
+
+用户发送的文字是一次事件；没有用户消息时，调度器按用户的设置定时唤醒角色（Phase 4），
+程序启动、用户调整/最小化/恢复窗口也会作为事件交给角色。Agent 把角色资料、近期对话、
+身体状态和可用动作组装成上下文交给模型，模型返回的动作经过动作系统的校验和权限检查后执行。
+醒来之后做什么、要不要说话，全部由模型决定。窗口里角色说的每一句话都来自模型的输出，
+程序里没有任何预设的角色台词。
+
+使用 Mock 测试后端时走的是同一条路径，只是「模型」被替换成带 [mock] 标记的回显。
+窗口里以 [ 开头的灰色文字是程序提示，不是角色的话。
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sqlite3
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QPoint, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from ati import __version__
+from ati.actions import ActionExecutor, PermissionManager, build_default_registry
+from ati.actions.interaction import register_interaction_actions
+from ati.body.terminal import TerminalBody, TrayController, make_app_icon
+from ati.core.agent import (  # noqa: F401 - 程序提示统一从这里导出
+    ACTION_FAILED_NOTICE,
+    MODEL_ERROR_NOTICE,
+    PAUSE_CANCELLED_NOTICE,
+    PAUSED_NOTICE,
+    PENDING_CANCELLED_NOTICE,
+    STATE_IDLE,
+    Agent,
+)
+from ati.core.activity_log import ActivityLog
+from ati.core import prompts as prompt_files
+from ati.core.character import CharacterError, CharacterLoader, CharacterProfile
+from ati.core.prompts import DECISION, DIARY, MEMORY_EXTRACTION, REFLECTION as REFLECTION_PROMPT, SYSTEM, Naming, PromptError
+from ati.core.context import CARRIER_FACTS, CARRIER_FACTS_WITH_MEMORY, ContextBuilder, describe_open_interaction
+from ati.core.lore import Lore, parse_lore, render_recalled
+from ati.core.recall import Recollection
+from ati.core.runtime_stats import RuntimeStats
+from ati.system import program_dir
+from ati.system.autostart import Autostart, launch_command
+from ati.system.home import home_is_explicit, prepare_home, resolve_home, seed_dir
+from ati.core.conversation import Conversation
+from ati.core.events import (
+    ACTION_COMPLETED,
+    APP_SHUTDOWN,
+    APP_STARTED,
+    CAPABILITY_REVOKED,
+    CAPABILITY_UNLOCKED,
+    Event,
+    EventBus,
+)
+from ati.core.model_runner import ModelRunner
+from ati.core.scheduler import Scheduler
+from ati.llm import LLMProviderError, create_provider
+from ati.llm.embeddings import create_embedding_client
+from ati.llm.mock_provider import MOCK_TAG, MockProvider
+from ati.memory.actions import FOLLOW_UP_ACTIONS, register_memory_actions, remember_naming
+from ati.core.capabilities import ALL_CAPABILITIES, CAPABILITY_NAMES, SCHEDULE_WAKE, CapabilityManager
+from ati.core.capability_notes import describe_revoked, describe_unlocked
+from ati.core.environment import (
+    ENVIRONMENT_ACTION_NAMES,
+    GET_IDLE_STATE,
+    GET_TIME,
+    Environment,
+    IdleMonitor,
+    register_environment_actions,
+)
+from ati.memory.consolidation import EXTRACTION, REFLECTION, MemoryConsolidator
+from ati.memory.reminders import TaskReminders
+from ati.memory.sleep import MemorySleep
+from ati.memory.database import DatabaseError, MemoryDatabase
+from ati.memory.semantic import SemanticMemory
+from ati.memory.service import MemoryService
+from ati.memory.store import MemoryRejected, MemoryStore
+from ati.self_model.schema import PersonaGrowth
+from ati.self_model.store import SelfModel
+from ati.self_model.worker import GrowthWorker
+from ati.logging_setup import install_excepthook, setup_logging, shutdown_logging
+from ati.settings.manager import PERMISSIONS_CONFIG, ConfigError, LoggingSection, Settings, SettingsManager
+from ati.settings.permissions_file import allow_actions, missing_actions
+from ati.settings.model_choices import ModelChoiceStore, apply_choices
+from ati.settings.autonomy_store import AutonomyStore
+from ati.settings.web_store import LearningStore, WebStore
+from ati.learning.actions import register_learning_actions
+from ati.learning.book import LearningBook
+from ati.learning.worker import LearningWorker, learning_sections
+from ati.web.actions import WEB_FOLLOW_UP_ACTIONS, register_web_actions
+from ati.web.service import WebService
+from ati.settings.window_layout import WindowLayout, WindowLayoutStore
+from ati.settings.personas import EXAMPLE_PERSONA, active_character, memory_dir
+from ati.settings.secrets import SecretStore
+
+EXIT_OK = 0
+EXIT_CONFIG_ERROR = 2
+EXIT_PROVIDER_ERROR = 3
+EXIT_CHARACTER_ERROR = 4
+
+SMOKE_TEST_MS = 1500
+#: 程序启动后过多久才看要不要睡一觉
+SLEEP_AFTER_START_MS = 2 * 60 * 1000
+
+#: 旧格式的整份系统提示词（数据文件夹里有它时照旧使用，见 ati.core.prompts）
+SYSTEM_PROMPT_FILE = prompt_files.LEGACY_SYSTEM
+DECISION_PROMPT_FILE = DECISION
+MEMORY_PROMPT_FILE = MEMORY_EXTRACTION
+REFLECTION_PROMPT_FILE = REFLECTION_PROMPT
+
+MOCK_NOTICE = (
+    f"{MOCK_TAG} 测试后端：没有接入真实模型。\n"
+    "输入文字后按 Enter 发送，窗口会逐字回显。Shift+Enter 换行。"
+)
+BACKEND_SWITCHED_NOTICE = "[提示] 模型后端已切换为「{name}」。之前的对话保留。"
+BACKEND_SWITCH_FAILED_NOTICE = "[错误] 无法切换到模型后端「{name}」：{reason}"
+MODEL_CONFIG_APPLIED_NOTICE = "[提示] 模型配置已更新：对话使用「{name}」的 {model}。之前的对话保留。"
+STARTUP_FALLBACK_NOTICE = (
+    "[错误] {problem}\n"
+    "[提示] 这一次先用测试后端运行（不是真实模型）。请在「模型配置」里改好，再点「应用并保存」。"
+)
+MEMORY_PROBLEM_NOTICE = "[提示] {problem}"
+FIRST_RUN_NOTICE = (
+    "[提示] 第一次使用：现在的人设是程序自带的示例「{name}」。"
+    "右键托盘图标 →「设置」→「人设」，可以改成你自己的角色。"
+)
+MEMORY_OFF_NOTICE = "[错误] 长期记忆这一次没有打开：{reason}\n[提示] 角色照常运行，但这一次的经历不会保存。"
+#: 记忆整理用的两项用途（模型配置里的名字）
+CONSOLIDATION_ROLES = {EXTRACTION: "memory", REFLECTION: "reflection"}
+CONSOLIDATION_PROMPTS = {EXTRACTION: MEMORY_PROMPT_FILE, REFLECTION: REFLECTION_PROMPT_FILE}
+
+#: 配置里没有 mock 后端、又必须临时改用测试后端时显示的名称
+FALLBACK_BACKEND_NAME = "临时测试后端"
+
+#: 托盘「免打扰」子菜单的选项：(文字, 分钟数；None 表示直到手动关闭)
+DND_CHOICES: tuple[tuple[str, float | None], ...] = (
+    ("30 分钟", 30),
+    ("1 小时", 60),
+    ("2 小时", 120),
+    ("直到我关闭", None),
+)
+
+log = logging.getLogger("ati.app")
+
+
+def naming_for(settings: Settings, character: CharacterProfile) -> Naming:
+    """提示词和记忆里的称呼：人设的 persona.toml 优先，没写的用 app.toml [memory] 里的。"""
+    memory = settings.app.memory
+    return character.naming(user_name=memory.user_name, self_name=memory.self_name)
+
+
+def load_prompt(settings: Settings, filename: str, naming: Naming | None = None) -> str:
+    """一份提示词的最终内容：数据文件夹 prompts/ 里有同名文件就用它，否则用程序内置的；变量换成人设里的称呼。"""
+    try:
+        return prompt_files.load(settings.prompts_dir, filename, naming or Naming())
+    except PromptError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def read_prompts(settings: Settings, character: CharacterProfile) -> tuple[str, str, bool]:
+    """系统提示词、决策提示词，以及是不是旧格式（prompts/agent_system.md 整份写好的）。"""
+    naming = naming_for(settings, character)
+    try:
+        legacy = prompt_files.legacy_system(settings.prompts_dir)
+        if legacy is not None:
+            system = legacy
+        else:
+            rules = prompt_files.load(settings.prompts_dir, SYSTEM, naming)
+            identity = prompt_files.fill(character.identity, naming) if character.identity else None
+            system = prompt_files.compose_system(identity, rules)
+        decision = prompt_files.load(settings.prompts_dir, DECISION, naming)
+    except PromptError as exc:
+        raise ConfigError(str(exc)) from exc
+    return system, decision, legacy is not None
+
+
+class AtiApplication(QObject):
+    """把身体、托盘、模型后端、动作系统和角色核心组装在一起，并负责有序退出。"""
+
+    #: 模型后端切换了：(后端名称)
+    provider_changed = Signal(str)
+
+    def __init__(
+        self,
+        settings: Settings,
+        qt_app: QApplication,
+        *,
+        use_tray: bool = True,
+        secrets: Callable[[str], str | None] | None = None,
+        provider_name: str | None = None,
+        fallback_to_mock: bool = False,
+        autonomy: bool = True,
+        first_run: bool = False,
+    ) -> None:
+        """fallback_to_mock：对话用的模型后端无法创建时（多半是还没填密钥），不报错退出，
+        而是临时改用测试后端启动，让用户能打开「模型配置」把它改好。
+        autonomy=False：这一次运行不自主唤醒（不改变保存的设置）。"""
+        super().__init__()
+        self.settings = settings
+        self._qt_app = qt_app
+        self._shut_down = False
+        #: 数据文件夹是这一次才建好的：打开「人设」页，告诉用户现在是示例人设
+        self.first_run = first_run
+        #: 只来自 models.toml 的配置；用户在界面里保存的选择叠加在它上面
+        self._base_models = settings.base_models or settings.models
+        self._choice_store = ModelChoiceStore(settings.data_dir)
+        #: 启动时对话用的后端没能创建的原因（没有问题时为空）
+        self.startup_problem = ""
+
+        # 用户维护的内容：只读取，不修改
+        self.character_id = active_character(settings.data_dir, settings.characters_dir, settings.app.app.character)
+        self.character = CharacterLoader(settings.characters_dir).load(self.character_id)
+        system_prompt, decision_prompt, self.legacy_prompts = read_prompts(settings, self.character)
+        self.naming = naming_for(settings, self.character)
+        if self.legacy_prompts:
+            log.info("提示词是旧格式：prompts/%s 整份照旧使用（内置规则不拼进去）", SYSTEM_PROMPT_FILE)
+        #: 记忆用的称呼以人设为准
+        self.memory_settings = settings.app.memory.model_copy(
+            update={"user_name": self.naming.user_name, "self_name": self.naming.self_name}
+        )
+
+        self.secrets = secrets if secrets is not None else SecretStore(settings.root)
+        self.provider_name = provider_name or settings.models.chat_provider
+        try:
+            self.provider = create_provider(settings.models, self.provider_name, secrets=self.secrets)
+        except LLMProviderError as exc:
+            if not fallback_to_mock:
+                raise
+            self.startup_problem = f"模型后端「{self.provider_name}」无法使用：{exc}"
+            log.error("%s —— 这一次临时改用测试后端", self.startup_problem)
+            self.provider_name, self.provider = self._fallback_provider()
+        self.runner = ModelRunner(self.provider, self)
+
+        icon = make_app_icon()
+        self.body = TerminalBody(settings.app, icon)
+
+        self.tray: TrayController | None = None
+        if use_tray and TrayController.is_available():
+            self.tray = TrayController(self.body, settings.app.app.name, icon, self)
+            self.tray.quit_requested.connect(self.quit)
+        elif use_tray:
+            log.warning("系统托盘不可用：关闭窗口将直接退出程序")
+
+        # 只有托盘图标真的存在，关闭按钮才改为「隐藏到托盘」，否则用户会找不回窗口
+        self.body.window.close_to_tray = self.tray is not None and settings.app.window.close_to_tray
+        self.body.window.closed.connect(self._on_window_closed)
+        self.body.window.hidden_to_tray.connect(lambda: log.info("用户关闭了窗口，程序继续在托盘中运行"))
+        self.body.signals.paused_changed.connect(
+            lambda paused: log.info("用户%s了角色输出", "暂停" if paused else "恢复")
+        )
+
+        # 动作系统：角色的一切行为都从这里经过
+        self.registry = build_default_registry()
+        # 长期记忆：数据库打不开时，这一次不用记忆，程序照常运行
+        self.memory_db: MemoryDatabase | None = None
+        self.memory_store: MemoryStore | None = None
+        self.memory: MemoryService | None = None
+        self.self_model: SelfModel | None = None
+        self.growth: GrowthWorker | None = None
+        #: 上网（P12）：开着长期记忆才有
+        self.web: WebService | None = None
+        self.web_store: WebStore | None = None
+        self.web_settings = settings.app.web
+        #: 自主学习（P13）：要能上网才有
+        self.learning: LearningWorker | None = None
+        self.learning_book: LearningBook | None = None
+        self.learning_store: LearningStore | None = None
+        self.learning_settings = settings.app.learning
+        self.consolidator: MemoryConsolidator | None = None
+        #: 每天睡一觉（日记、连线、强度），到了日子的事项叫醒她
+        self.sleep: MemorySleep | None = None
+        self.reminders: TaskReminders | None = None
+        #: 打开记忆数据库时需要告诉用户的事（没有时为空）
+        self.memory_notice = ""
+        #: 向量模型用不了的原因（没有时为空）
+        self.semantic_problem = ""
+        #: 按意思想起来（向量）：要开着长期记忆，并且在「模型配置」里给「记忆库向量」选了模型才真的用
+        self.semantic: SemanticMemory | None = None
+        if settings.app.memory.enabled:
+            self._open_memory()
+        if self.memory is not None:
+            memory_settings = self.memory_settings
+            assert self.memory_store is not None
+            self.self_model = SelfModel(self.memory_store, settings.app.growth)
+            self._configure_growth(system_prompt)
+            self.semantic = SemanticMemory(
+                self.memory_store, max_requests_per_day=memory_settings.max_embedding_requests_per_day,
+                growth_items=self.self_model.effective, parent=self
+            )
+            self._apply_embedding_model(settings.models)
+            register_memory_actions(
+                self.registry,
+                self.memory,
+                naming=remember_naming(memory_settings.user_name, memory_settings.self_name),
+                semantic=self.semantic,
+                weights=lambda: self.memory_settings.recall_weights(),
+            )
+            # 上网（P12）：上网记录和每天的次数记在记忆库里，所以要开着长期记忆
+            self.web_store = WebStore(settings.data_dir)
+            self.web_settings = self.web_store.apply(settings.app.web)
+            memory_service = self.memory
+            self.web = WebService(
+                self.memory_store,
+                lambda: self.web_settings,
+                secrets=self.secrets,
+                digest_provider=self._web_digest_provider,
+                current_event=lambda: (
+                    memory_service.event_for(self.agent.current_turn)
+                    if self.agent.current_turn is not None else None
+                ),
+                confirm=self._confirm_search,
+                parent=self,
+            )
+            register_web_actions(self.registry, self.web)
+            # 自主学习（P13）：学习时的搜索和读网页经过同一个上网服务
+            self.learning_store = LearningStore(settings.data_dir)
+            self.learning_settings = self.learning_store.apply(settings.app.learning)
+            self.learning_book = LearningBook(self.memory_store)
+            left = self.learning_book.close_leftovers()
+            if left:
+                log.info("上一次退出时有 %d 次学习没学完，已标为没学成", left)
+            self.learning = LearningWorker(
+                self.learning_book,
+                self.web,
+                lambda: self.learning_settings,
+                provider=self._learning_provider,
+                identity=lambda: self.character.identity,
+                names=lambda: (self.memory_settings.user_name, self.memory_settings.self_name),
+                publish=lambda event: self.events.publish(event),
+                available=lambda: "用户暂停了她" if self.body.is_paused else None,
+                parent=self,
+            )
+            register_learning_actions(
+                self.registry, self.learning_book, self.learning,
+                settings=lambda: self.learning_settings,
+                current_event=lambda: (
+                    memory_service.event_for(self.agent.current_turn)
+                    if self.agent.current_turn is not None else None
+                ),
+            )
+        # 环境感知：时间、电脑前有没有人（只读状态，不读内容）
+        environment_settings = settings.app.environment
+        self.environment = Environment(
+            away_after_seconds=environment_settings.away_after_seconds,
+            last_user_message_at=self._last_user_message_at,
+        )
+        register_environment_actions(self.registry, self.environment)
+        # 互动：给用户出选项、画小图（身体放得下可以点的东西时才有）
+        if self.body.interaction is not None:
+            register_interaction_actions(self.registry)
+        # 能力：permissions.toml 是上限，上限之内开放给她哪些，由用户在「能力」页里决定
+        self.capabilities = CapabilityManager(
+            settings.data_dir, initial_level=settings.app.capabilities.initial_level, parent=self
+        )
+        self.permissions = PermissionManager(settings.permissions, granted=self.capabilities.is_granted)
+        unknown = self.permissions.unknown_actions(self.registry.names())
+        if unknown:
+            log.warning("config/permissions.toml 中有程序不认识的动作名称：%s", ", ".join(unknown))
+        self.executor = ActionExecutor(
+            self.registry,
+            self.permissions,
+            self.body,
+            # 只有托盘图标存在，用户才能把被隐藏的窗口找回来
+            window_recoverable=lambda: self.tray is not None,
+            parent=self,
+        )
+
+        # 事件与调度器：没有用户消息时，什么时候让角色醒来
+        self.events = EventBus(self)
+        self.autonomy_store = AutonomyStore(settings.data_dir)
+        #: 上一次退出时窗口的位置、大小和她的字号（data/window_layout.json）
+        self.window_layout = WindowLayoutStore(settings.data_dir)
+        self._window_shown = False
+        self._base_autonomy = settings.app.autonomy
+        autonomy_settings = self.autonomy_store.apply(self._base_autonomy)
+        if not autonomy:
+            log.info("这一次运行不自主唤醒（启动参数 --no-autonomy），保存的设置不变")
+        self.scheduler = Scheduler(
+            self.events,
+            self.body,
+            autonomy_settings if autonomy else autonomy_settings.model_copy(update={"enabled": False}),
+            self.autonomy_store if autonomy else None,
+            base_settings=self._base_autonomy,
+            # 查询类动作的结果要在下一次事件里才看到：自主醒来时用了它们，很快再叫醒她一次
+            follow_up_actions=(FOLLOW_UP_ACTIONS if self.memory is not None else frozenset())
+            | frozenset(ENVIRONMENT_ACTION_NAMES),
+            # 上网要好几步（搜索 → 读网页 → 再读一个）：结果醒来之后接着用，还可以再这样醒来几次（有上限）
+            chain_actions=WEB_FOLLOW_UP_ACTIONS if self.web is not None else frozenset(),
+            can_schedule=lambda: self.capabilities.is_granted(SCHEDULE_WAKE),
+            parent=self,
+        )
+        self.activity = ActivityLog(settings.log_dir)
+        #: 「运行状态」页的计数：调用量、警告和错误
+        self.stats = RuntimeStats()
+        self.stats.attach()
+        self.idle_monitor = IdleMonitor(
+            self.events,
+            self.environment,
+            enabled=lambda: self.permissions.is_enabled(GET_IDLE_STATE),
+            poll_seconds=environment_settings.poll_seconds,
+            min_interval_seconds=environment_settings.min_seconds_between_returns,
+            parent=self,
+        )
+        self.capabilities.changed.connect(self._on_capabilities_changed)
+
+        # 角色核心：把事件交给模型，把模型的决定交给动作系统
+        self.conversation = Conversation()
+        self.recollection = Recollection(
+            Lore(parse_lore(self.character.lore)),
+            memory=self.memory,
+            self_model=self.self_model,
+            semantic=self.semantic,
+            weights=lambda: self.memory_settings.recall_weights(),
+            wait_seconds=lambda: self.memory_settings.semantic_wait_seconds,
+            extra=self._learning_context if self.learning is not None else None,
+        )
+        if self.semantic is not None:
+            self.semantic.set_lore(self.recollection.lore.entries)
+        self.context_builder = ContextBuilder(
+            system_prompt=system_prompt,
+            decision_prompt=decision_prompt,
+            character=self.character,
+            registry=self.registry,
+            permissions=self.permissions,
+            config=settings.app.agent,
+            include_identity=self.legacy_prompts,
+            autonomy_status=self.scheduler.describe_for_model,
+            prefer_window_expression=lambda: self.scheduler.settings.prefer_window_expression,
+            recall=self.recollection,
+            self_summary=self.recollection.self_summary if self.self_model is not None else None,
+            carrier_facts=CARRIER_FACTS_WITH_MEMORY if self.memory is not None else CARRIER_FACTS,
+            environment_status=lambda: self.environment.describe_for_model(
+                show_time=self.permissions.is_enabled(GET_TIME),
+                show_idle=self.permissions.is_enabled(GET_IDLE_STATE),
+            ),
+            interaction_status=lambda: describe_open_interaction(
+                self.body.interaction.current if self.body.interaction is not None else None
+            ),
+        )
+        self.agent = Agent(
+            self.body,
+            self.executor,
+            self.runner,
+            self.context_builder,
+            self.conversation,
+            settings.app.agent,
+            autonomy_gate=self.scheduler.blocked_reason,
+            observations=self.scheduler.take_pending,
+            prepare=self.recollection.prepare if self.semantic is not None else None,
+            parent=self,
+        )
+        self.agent.notice.connect(self.body.show_notice)
+        self.agent.request_sent.connect(self.scheduler.record_call)
+        self.agent.turn_finished.connect(self.activity.record)
+        self.agent.turn_finished.connect(self.stats.record_turn)
+        self.agent.turn_finished.connect(self.scheduler.on_turn_finished)
+        if self.memory is not None:
+            # 先保存这一轮，再看要不要整理
+            self.agent.turn_finished.connect(self.memory.record_turn)
+            self.consolidator = MemoryConsolidator(
+                self.memory_store,
+                self.memory_settings,
+                provider_for=self._consolidation_provider,
+                prompt_for=lambda kind: load_prompt(self.settings, CONSOLIDATION_PROMPTS[kind], self.naming),
+                agent_idle=lambda: self.agent.state == STATE_IDLE and self.agent.pending_messages == 0,
+                parent=self,
+            )
+            self.agent.turn_finished.connect(lambda _turn: self.consolidator.schedule_check())
+            self.consolidator.finished.connect(self.stats.record_consolidation)
+            self.growth = GrowthWorker(
+                self.self_model, self.consolidator,
+                provider=lambda job: self.provider if job == "growth_checkup" else self._consolidation_provider(REFLECTION),
+                recall_lore=lambda topic: render_recalled(self.recollection.lore.recall(topic)),
+                available=lambda: not self._shut_down and not self.body.is_paused and not self.scheduler.do_not_disturb
+                    and self.agent.state == STATE_IDLE and self.agent.pending_messages == 0,
+                parent=self,
+            )
+            self.body.signals.paused_changed.connect(lambda paused: self.growth.cancel() if paused else None)
+            self.sleep = MemorySleep(
+                self.memory_store,
+                self.memory_settings,
+                self.consolidator,
+                provider_for=lambda: self._consolidation_provider(EXTRACTION),
+                prompt=lambda: load_prompt(self.settings, DIARY, self.naming),
+                identity=lambda: self.character.identity,
+                agent_idle=lambda: self.agent.state == STATE_IDLE and self.agent.pending_messages == 0,
+                last_user_message_at=self._last_user_message_at,
+                growth=self.growth,
+                curious=lambda: self.learning_settings.goals_per_night
+                if self.learning is not None and self.permissions.is_enabled("add_learning_goal") else 0,
+                add_question=self._add_question_from_sleep if self.learning is not None else None,
+                parent=self,
+            )
+            self.sleep.finished.connect(lambda summary: self.stats.record_consolidation("sleep", summary))
+            self.reminders = TaskReminders(
+                self.memory_store, self.events.publish, enabled=lambda: self.memory_settings.enabled, parent=self
+            )
+        if self.semantic is not None:
+            # 新记下的记忆：过一会儿算向量
+            self.agent.turn_finished.connect(lambda _turn: self.semantic.schedule_sync())
+            if self.consolidator is not None:
+                self.consolidator.finished.connect(lambda *_args: self.semantic.schedule_sync())
+            if self.sleep is not None:
+                # 新写的日记也要算向量
+                self.sleep.finished.connect(lambda _summary: self.semantic.schedule_sync())
+        self.scheduler.wake.connect(self.agent.wake)
+        self.body.signals.window_event.connect(self._on_user_window_event)
+        self.executor.batch_finished.connect(self._on_batch_finished)
+
+        self._backend_group: QActionGroup | None = None
+        self._backend_menu = None
+        self._autonomy_action: QAction | None = None
+        self._dnd_actions: list[QAction] = []
+        if self.tray is not None:
+            self._build_autonomy_menu()
+            self._backend_menu = self.tray.add_menu("模型后端")
+            self._build_backend_menu()
+            self.tray.add_action("设置", self.open_settings)
+            self.tray.add_action("模型配置", self.open_model_config)
+        #: 「设置」窗口：第一次打开时才创建
+        self.settings_window = None
+        #: 「动作测试」页：只在开发者模式里创建
+        self.action_page = None
+        self.model_page = None
+        self.autonomy_page = None
+        self.prompts_page = None
+        self.persona_page = None
+        self.memory_page = None
+        self.chat_page = None
+        self.growth_page = None
+        self.web_page = None
+        self.learning_page = None
+        self.capability_page = None
+        self.status_page = None
+        self.startup_page = None
+        #: 开机启动（「启动与退出」页用；测试时换成写别的注册表位置的）
+        self.autostart = Autostart(launch_command())
+
+    # ---- 长期记忆 ----
+
+    def _open_memory(self) -> None:
+        db = MemoryDatabase(memory_dir(self.settings.data_dir, self.character_id, self.settings.app.app.character))
+        try:
+            db.open()
+            store = MemoryStore(db)
+            if self.settings.app.memory.backup_on_start and store.last_event_id() > 0:
+                backup = db.backup(reason="auto")
+                log.info("启动时备份了记忆数据库：%s", backup.name)
+            store.start_session(self.provider_name)
+        except (DatabaseError, OSError, sqlite3.Error) as exc:
+            db.close()
+            log.error("长期记忆这一次没有打开：%s", exc)
+            self.memory_notice = MEMORY_OFF_NOTICE.format(reason=exc)
+            return
+        if db.problem:
+            self.memory_notice = MEMORY_PROBLEM_NOTICE.format(problem=db.problem)
+        self.memory_db = db
+        self.memory_store = store
+        self.memory = MemoryService(store, current_turn=lambda: self.agent.current_turn)
+        store.blur_below = self.settings.app.memory.blur_below
+        counts = store.counts()
+        log.info("长期记忆已打开：%s（%s）", db.path, "，".join(f"{k} {v}" for k, v in counts.items()))
+
+    def _configure_growth(self, system_prompt: str) -> None:
+        if self.self_model is None:
+            return
+        c = self.character
+        core = "\n\n".join(filter(None, (
+            f"名字：{self.naming.name}；代词：{self.naming.pronoun}；自称：{self.naming.self_name}；对用户的称呼：{self.naming.user_name}",
+            system_prompt if self.legacy_prompts else prompt_files.fill(c.identity or "", self.naming),
+            c.identity if self.legacy_prompts else "", c.biography, c.relationships, c.world,
+        )))
+        self.self_model.configure(core, (c.persona.growth if c.persona else PersonaGrowth()).allow, lore_text=c.lore)
+
+    def _apply_embedding_model(self, models) -> None:
+        """按「模型配置」里「记忆库向量」的选择，换上（或去掉）向量模型。出错时这一次只按字面找，不影响启动。"""
+        if self.semantic is None:
+            return
+        client = None
+        self.semantic_problem = ""
+        if self.memory_settings.semantic_search:
+            try:
+                client = create_embedding_client(
+                    models, secrets=self.secrets, dimensions=self.memory_settings.embedding_dimensions
+                )
+            except LLMProviderError as exc:
+                self.semantic_problem = str(exc)
+                log.error("按意思想起来这一次用不了，只按字面找：%s", exc)
+        self.semantic.set_client(client)
+
+    def _consolidation_provider(self, kind: str):
+        """整理记忆用的模型后端：模型配置里给这项用途选了就用选的，没选就用对话正在用的。
+        测试后端不是模型，不能用来整理，返回 None。"""
+        role = CONSOLIDATION_ROLES[kind]
+        models = self.settings.models
+        chosen = models.role_provider(role)
+        if chosen is not None:
+            provider = create_provider(models, chosen, secrets=self.secrets, role=role)
+        elif self.provider_name in models.providers:
+            provider = create_provider(models, self.provider_name, secrets=self.secrets)
+        else:
+            return None
+        return None if provider.type_name == "mock" else provider
+
+    def restore_memory(self, backup: Path) -> str:
+        """用一份备份替换现在的记忆。返回说明（成功或失败的原因）。"""
+        if self.memory_db is None or self.memory_store is None or self.memory is None:
+            return "长期记忆没有打开"
+        if self.consolidator is not None and self.consolidator.is_running:
+            return "正在整理记忆，请稍后再试"
+        if self.sleep is not None and self.sleep.is_running:
+            return "她正在睡一觉（写日记），请稍后再试"
+        if self.growth is not None and self.growth.busy:
+            return "正在审查自我认识或做体检，请稍后再恢复"
+        store = self.memory_store
+        store.end_session()
+        try:
+            safety = self.memory_db.restore(backup)
+            if self.self_model is not None:
+                self.self_model.configure(self.self_model.core, self.self_model.allowed, lore_text=self.character.lore)
+        except (DatabaseError, OSError, sqlite3.Error) as exc:
+            log.error("从备份恢复记忆失败：%s", exc)
+            return f"恢复失败：{exc}"
+        finally:
+            # 恢复之后（或失败之后）都重新开始一次运行记录
+            store.start_session(self.provider_name)
+            self.memory.forget_pending_events()
+            if self.semantic is not None:
+                self.semantic.reload()
+        return f"已经从 {Path(backup).name} 恢复。恢复之前的记忆备份为 {safety.name}。"
+
+    def _web_digest_provider(self):
+        """「网页摘录」用的模型后端：模型配置里给「网页摘录」选了就用选的，没选就用对话正在用的。
+        测试后端不是模型，返回 None。"""
+        models = self.settings.models
+        chosen = models.role_provider("web")
+        if chosen is not None:
+            provider = create_provider(models, chosen, secrets=self.secrets, role="web")
+        elif self.provider_name in models.providers:
+            provider = create_provider(models, self.provider_name, secrets=self.secrets)
+        else:
+            return None
+        return None if provider.type_name == "mock" else provider
+
+    def _learning_provider(self):
+        """「自主学习」用的模型后端：选了就用选的，没选就用对话正在用的。测试后端不是模型，返回 None。"""
+        models = self.settings.models
+        chosen = models.role_provider("learning")
+        if chosen is not None:
+            provider = create_provider(models, chosen, secrets=self.secrets, role="learning")
+        elif self.provider_name in models.providers:
+            provider = create_provider(models, self.provider_name, secrets=self.secrets)
+        else:
+            return None
+        return None if provider.type_name == "mock" else provider
+
+    def _learning_context(self) -> list[tuple[str, str]]:
+        """每次做决定时附上「想了解的事」：开放了学习的能力才附上。"""
+        if self.learning is None or self.learning_book is None:
+            return []
+        if not (self.permissions.is_enabled("add_learning_goal") or self.permissions.is_enabled("start_learning")):
+            return []
+        return learning_sections(
+            self.learning_book, self.learning, can_start=self.permissions.is_enabled("start_learning")
+        )
+
+    def _add_question_from_sleep(self, question: str, why: str, source_event_id: int | None) -> str:
+        """睡觉写日记时想到的想了解的事。返回 added / duplicate，或者没记下的原因。"""
+        try:
+            _goal, outcome = self.learning_book.add_goal(
+                question, why, origin="sleep", source_event_id=source_event_id,
+                max_open=self.learning_settings.max_open_goals,
+            )
+        except MemoryRejected as exc:
+            return f"想了解的事没有记下：{exc}"
+        return outcome
+
+    def save_learning_settings(self, section) -> str | None:
+        """「设置」→「她在学什么」里点了保存：写进 data/learning.json，立刻生效。返回出错的原因（成功时为 None）。"""
+        if self.learning_store is None:
+            return "自主学习没有打开（要开着长期记忆）"
+        try:
+            self.learning_store.save(section, self.settings.app.learning)
+        except OSError as exc:
+            log.error("保存学习设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.learning_settings = section
+        log.info("学习设置已保存（%s）", "暂停" if section.paused else f"每天最多 {section.max_sessions_per_day} 次")
+        return None
+
+    def _confirm_search(self, query: str, purpose: str, done) -> None:
+        """「搜索前先给我看」：在她的窗口旁边问用户。不挡住窗口；两分钟没有回答算不同意。"""
+        box = QMessageBox(
+            QMessageBox.Icon.Question,
+            "她想上网搜索",
+            f"她想搜：{query}\n为什么：{purpose or '（没有写）'}\n\n同意把这个搜索词发给搜索服务吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            self.body.window,
+        )
+        box.button(QMessageBox.StandardButton.Yes).setText("同意")
+        box.button(QMessageBox.StandardButton.No).setText("不同意")
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        answered = [False]
+
+        def answer(allowed: bool) -> None:
+            if answered[0]:
+                return
+            answered[0] = True
+            done(allowed)
+
+        box.finished.connect(lambda result: answer(result == QMessageBox.StandardButton.Yes))
+        QTimer.singleShot(120_000, lambda: (answer(False), box.close()) if not answered[0] else None)
+        box.show()
+        self.web_confirm_box = box
+
+    def save_web_settings(self, section) -> str | None:
+        """「设置」→「上网」里点了保存：写进 data/web.json，立刻生效。返回出错的原因（成功时为 None）。"""
+        if self.web_store is None:
+            return "长期记忆没有打开，上网用不了"
+        try:
+            self.web_store.save(section, self.settings.app.web)
+        except OSError as exc:
+            log.error("保存上网设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.web_settings = section
+        log.info("上网设置已保存（搜索服务：%s）", section.search_service or "没有选")
+        return None
+
+    def _close_memory(self) -> None:
+        if self.learning is not None:
+            self.learning.close()
+        if self.web is not None:
+            self.web.close()
+        if self.sleep is not None:
+            self.sleep.close()
+        if self.growth is not None:
+            self.growth.close()
+        if self.reminders is not None:
+            self.reminders.close()
+        if self.consolidator is not None:
+            self.consolidator.close()
+        if self.semantic is not None:
+            self.semantic.close()
+        if self.memory_store is not None:
+            try:
+                self.memory_store.end_session()
+            except sqlite3.Error as exc:
+                log.error("记录这一次运行的结束时间失败：%s", exc)
+        if self.memory_db is not None:
+            self.memory_db.close()
+
+    # ---- 自主活动 ----
+
+    def _build_autonomy_menu(self) -> None:
+        """托盘菜单里属于用户的控制：自主活动开关、免打扰、停止当前动作。"""
+        assert self.tray is not None
+        menu = self.tray.menu
+        before = self.tray.extra_separator
+        action = QAction("自主活动", menu)
+        action.setCheckable(True)
+        action.setChecked(self.scheduler.settings.enabled)
+        action.triggered.connect(self.set_autonomy_enabled)
+        menu.insertAction(before, action)
+        self._autonomy_action = action
+
+        dnd_menu = self.tray.add_menu("免打扰")
+        for text, minutes in DND_CHOICES:
+            choice = dnd_menu.addAction(text)
+            choice.triggered.connect(lambda _checked=False, m=minutes: self.set_do_not_disturb(m))
+        dnd_menu.addSeparator()
+        off = dnd_menu.addAction("关闭免打扰")
+        off.triggered.connect(lambda _checked=False: self.scheduler.clear_do_not_disturb())
+        self._dnd_actions = [off]
+        self.tray.add_action("停止当前动作", self.stop_current_activity)
+        self.scheduler.status_changed.connect(self._sync_autonomy_menu)
+        self._sync_autonomy_menu()
+
+    @Slot()
+    def _sync_autonomy_menu(self) -> None:
+        if self._autonomy_action is not None:
+            self._autonomy_action.setChecked(self.scheduler.settings.enabled)
+        for action in self._dnd_actions:
+            action.setEnabled(self.scheduler.do_not_disturb)
+
+    def set_autonomy_enabled(self, enabled: bool) -> None:
+        """用户打开或关闭自主活动。保存到 data/autonomy.json，下次启动仍然有效。"""
+        log.info("用户%s了自主活动", "开启" if enabled else "关闭")
+        self.scheduler.set_enabled(bool(enabled))
+
+    def set_do_not_disturb(self, minutes: float | None) -> None:
+        self.scheduler.set_do_not_disturb(minutes)
+
+    def stop_current_activity(self) -> None:
+        """用户要求停止：取消正在等待的模型回应、正在执行和排队的动作、没有输出完的文字。"""
+        log.info("用户要求停止当前动作")
+        self.agent.stop_current()
+        self.executor.cancel_all()
+        self.body.cancel_output()
+
+    @Slot(str, object)
+    def _on_user_window_event(self, kind: str, details: object) -> None:
+        log.info("用户操作了窗口：%s %s", kind, " ".join(details or ()))
+        self.events.publish(Event(kind, tuple(details or ())))
+
+    def capability_available(self, name: str) -> bool:
+        """这项能力在 permissions.toml 的上限之内、这次运行里真的有（开放了就能用）。"""
+        if name == SCHEDULE_WAKE:
+            return True
+        return name in self.registry and self.permissions.is_configured(name)
+
+    def actions_missing_from_permissions(self) -> list[str]:
+        """程序有、但 permissions.toml 完全没有提到的动作（程序更新后新增的）。"""
+        names = [name for name in ALL_CAPABILITIES if name in self.registry]
+        return missing_actions(self.settings.permissions.actions, names)
+
+    def allow_missing_actions(self) -> str:
+        """用户在「能力」页点了「允许新动作」并确认：写进 permissions.toml，这一次运行立刻生效。"""
+        names = self.actions_missing_from_permissions()
+        if not names:
+            return "没有需要加的动作。"
+        path = self.settings.root / "config" / PERMISSIONS_CONFIG
+        try:
+            backup = allow_actions(
+                path,
+                names,
+                backup_dir=self.settings.data_dir / "backups" / "config",
+                comments={name: CAPABILITY_NAMES.get(name, "") for name in names},
+            )
+        except (OSError, ValueError) as exc:
+            log.error("把新动作写进 %s 失败：%s", path, exc)
+            return f"没有写成功：{exc}。permissions.toml 没有改动。"
+        actions = dict(self.settings.permissions.actions)
+        for name in names:
+            actions[name] = True
+            self.permissions.set_enabled(name, True)
+        self.settings = replace(
+            self.settings, permissions=self.settings.permissions.model_copy(update={"actions": actions})
+        )
+        log.info("用户允许了新动作：%s（permissions.toml 改之前备份在 %s）", "、".join(names), backup)
+        return f"已经写进 permissions.toml：{'、'.join(names)}。原文件备份在 {backup}"
+
+    def _last_user_message_at(self) -> float | None:
+        """用户上一次在窗口里发来消息的时间：这次运行里的，没有就查长期记忆里以前的。"""
+        turn = self.conversation.last_user_turn() if hasattr(self, "conversation") else None
+        if turn is not None:
+            return turn.at
+        if self.memory_store is not None:
+            try:
+                return self.memory_store.last_message_at("user")
+            except sqlite3.Error:
+                log.warning("读取上一次用户消息的时间失败", exc_info=True)
+        return None
+
+    @Slot(object, object)
+    def _on_capabilities_changed(self, added: tuple, removed: tuple) -> None:
+        """用户开放或收回了能力：如实告诉她（开放的会叫醒她一次，收回的等下一次事件一并告诉）。"""
+        if added:
+            lines = describe_unlocked(
+                added,
+                registry=self.registry,
+                permissions=self.permissions,
+                autonomy=lambda: self.scheduler.settings,
+            )
+            if lines:
+                self.events.publish(Event(CAPABILITY_UNLOCKED, tuple(lines)))
+            else:
+                log.info("开放的能力在 permissions.toml 里没有允许，她仍然用不了，不告诉她")
+        if removed:
+            lines = describe_revoked(removed, permissions=self.permissions)
+            if lines:
+                self.events.publish(Event(CAPABILITY_REVOKED, tuple(lines)))
+
+    @Slot(int, object)
+    def _on_batch_finished(self, batch_id: int, results: list) -> None:
+        # 只记录，不唤醒角色：执行结果会在下一次事件里告诉它
+        failed = sum(1 for result in results if not result.ok)
+        self.events.publish(Event(ACTION_COMPLETED, (f"{len(results)} 个动作执行完毕，其中 {failed} 个没有成功。",)))
+
+    # ---- 模型后端 ----
+
+    def _fallback_provider(self) -> tuple[str, MockProvider]:
+        """临时使用的测试后端：优先用配置里的 mock，没有就现造一个。"""
+        for name, config in self.settings.models.providers.items():
+            if config.type == "mock":
+                try:
+                    provider = create_provider(self.settings.models, name, secrets=self.secrets)
+                except LLMProviderError:
+                    continue
+                if isinstance(provider, MockProvider):
+                    return name, provider
+        return FALLBACK_BACKEND_NAME, MockProvider()
+
+    def _build_backend_menu(self) -> None:
+        """托盘菜单里的「模型后端」子菜单：列出配置的全部后端。只在本次运行期间临时切换，不保存。"""
+        menu = self._backend_menu
+        assert menu is not None
+        menu.clear()
+        if self._backend_group is not None:
+            self._backend_group.deleteLater()
+        self._backend_group = QActionGroup(menu)
+        self._backend_group.setExclusive(True)
+        for name in self.settings.models.providers:
+            config = self.settings.models.resolved(name)
+            action = menu.addAction(f"{config.label or name}（{config.type} / {config.model or '未指定模型'}）")
+            action.setCheckable(True)
+            action.setData(name)
+            action.setChecked(name == self.provider_name)
+            action.triggered.connect(lambda _checked=False, backend=name: self.switch_provider(backend))
+            self._backend_group.addAction(action)
+
+    def _sync_backend_menu(self) -> None:
+        if self._backend_group is not None:
+            for action in self._backend_group.actions():
+                action.setChecked(action.data() == self.provider_name)
+
+    def switch_provider(self, name: str) -> bool:
+        """切换模型后端。角色资料和已有的对话都不受影响。失败时保持原来的后端。"""
+        if name == self.provider_name:
+            self._sync_backend_menu()
+            return True
+        try:
+            provider = create_provider(self.settings.models, name, secrets=self.secrets)
+        except LLMProviderError as exc:
+            log.error("切换模型后端到 %s 失败：%s", name, exc)
+            self.body.show_notice(BACKEND_SWITCH_FAILED_NOTICE.format(name=name, reason=exc))
+            self._sync_backend_menu()
+            return False
+        self.provider = provider
+        self.provider_name = name
+        self.runner.set_provider(provider)
+        self._sync_backend_menu()
+        log.info("模型后端已切换为 %s（%s），对话记录保留 %d 轮", name, provider.describe(), len(self.conversation))
+        self.body.show_notice(BACKEND_SWITCHED_NOTICE.format(name=name))
+        if provider.type_name == "mock":
+            self.body.show_notice(MOCK_NOTICE)
+        self.provider_changed.emit(name)
+        return True
+
+    def reload_models(self) -> str | None:
+        """让用户在「模型配置」里保存的选择（以及刚保存的密钥）立刻生效。
+
+        返回 None 表示成功；否则返回失败的原因，这时继续使用原来的后端。对话记录和角色资料不受影响。
+        """
+        try:
+            models = apply_choices(
+                self._base_models, self._choice_store.read(), source=self._choice_store.path
+            )
+        except ConfigError as exc:
+            log.error("重新读取模型配置失败：%s", exc)
+            return str(exc)
+        name = models.chat_provider
+        try:
+            provider = create_provider(models, name, secrets=self.secrets)
+        except LLMProviderError as exc:
+            log.error("模型配置已保存，但对话用的后端 %s 无法创建：%s", name, exc)
+            return f"对话用的模型后端「{name}」无法使用：{exc}"
+        changed = name != self.provider_name or provider.describe() != self.provider.describe()
+        self.settings = replace(self.settings, models=models)
+        self.provider = provider
+        self.provider_name = name
+        self.startup_problem = ""
+        self.runner.set_provider(provider)
+        self._apply_embedding_model(models)
+        if self._backend_menu is not None:
+            self._build_backend_menu()
+        log.info("模型配置已重新读取，对话使用 %s（%s）", name, provider.describe())
+        if changed:
+            self.body.show_notice(MODEL_CONFIG_APPLIED_NOTICE.format(name=name, model=provider.model))
+            if provider.type_name == "mock":
+                self.body.show_notice(MOCK_NOTICE)
+        self.provider_changed.emit(name)
+        return None
+
+    def describe_backend(self) -> str:
+        return f"{self.provider_name}（{self.provider.describe()}）"
+
+    def open_settings(self, page=None) -> None:
+        """打开「设置」窗口（第一次打开时创建各页）。page 是要切换到的那一页，为空时停在当前页。"""
+        if self.settings_window is None:
+            self._build_settings_window()
+        assert self.settings_window is not None
+        if page is not None:
+            self.settings_window.show_page(page)
+        else:
+            self.settings_window.bring_to_front()
+
+    def _build_settings_window(self) -> None:
+        from ati.dev.autonomy_page import AutonomyPage
+        from ati.dev.capability_page import CapabilityPage
+        from ati.dev.model_config_page import ModelConfigPage
+        from ati.dev.prompts_page import PromptsPage
+        from ati.dev.settings_window import SettingsWindow
+
+        window = SettingsWindow(self.settings.app.app.name, self.body.window.windowIcon())
+        # 界面要把密钥写进 .env，所以需要 SecretStore。只有测试才会传入别的查找函数。
+        store = self.secrets if isinstance(self.secrets, SecretStore) else SecretStore(self.settings.root)
+        self.model_page = ModelConfigPage(
+            self._base_models,
+            self._choice_store,
+            store,
+            apply=self.reload_models,
+            describe_backend=self.describe_backend,
+            problem=lambda: self.startup_problem,
+        )
+        window.add_page("模型配置", self.model_page)
+        self.autonomy_page = AutonomyPage(
+            self.scheduler,
+            self._base_autonomy,
+            activity=self.activity,
+            stop_current=self.stop_current_activity,
+            store_path=str(self.autonomy_store.path),
+        )
+        window.add_page("自主活动", self.autonomy_page)
+        self.prompts_page = PromptsPage(
+            self.prompt_parts(),
+            backup_dir=self.settings.data_dir / "backups" / "prompts",
+            on_saved=self.reload_prompts,
+        )
+        from ati.dev.persona_page import PersonaPage
+
+        self.persona_page = PersonaPage(
+            characters_dir=self.settings.characters_dir,
+            data_dir=self.settings.data_dir,
+            current=self.character_id,
+            backup_dir=self.settings.data_dir / "backups" / "characters",
+            on_saved=self.reload_prompts,
+            first_run=self.first_run,
+        )
+        window.add_page("人设", self.persona_page)
+        window.add_page("提示词", self.prompts_page)
+        if self.memory_store is not None and self.memory_db is not None:
+            from ati.dev.memory_page import MemoryPage
+
+            self.memory_page = MemoryPage(
+                self.memory_store,
+                self.memory_db,
+                self.consolidator,
+                restore=self.restore_memory,
+                semantic=self.semantic,
+                semantic_problem=lambda: self.semantic_problem,
+                sleep=self.sleep,
+            )
+            window.add_page("记忆", self.memory_page)
+            from ati.dev.chat_page import ChatHistoryPage
+
+            self.chat_page = ChatHistoryPage(
+                self.memory_store, names=lambda: (self.naming.user_name, self.naming.name)
+            )
+            window.add_page("聊天记录", self.chat_page)
+            from ati.dev.growth_page import GrowthPage
+
+            self.growth_page = GrowthPage(self.self_model, self.growth, user_name=lambda: self.naming.user_name)
+            self.growth_page.changed.connect(self.semantic.schedule_sync)
+            window.add_page("她的变化", self.growth_page)
+        if self.web is not None:
+            from ati.dev.web_page import WebPage
+
+            self.web_page = WebPage(
+                self.web,
+                settings=lambda: self.web_settings,
+                defaults=self.settings.app.web,
+                save=self.save_web_settings,
+                secrets=self.secrets,
+            )
+            window.add_page("上网", self.web_page)
+        if self.learning is not None:
+            from ati.dev.learning_page import LearningPage
+
+            self.learning_page = LearningPage(
+                self.learning_book,
+                self.learning,
+                settings=lambda: self.learning_settings,
+                defaults=self.settings.app.learning,
+                save=self.save_learning_settings,
+            )
+            window.add_page("她在学什么", self.learning_page)
+        self.capability_page = CapabilityPage(
+            self.capabilities,
+            available=self.capability_available,
+            missing=self.actions_missing_from_permissions,
+            allow_missing=self.allow_missing_actions,
+        )
+        window.add_page("能力", self.capability_page)
+        from ati.dev.status_page import StatusPage
+
+        sizes = {"数据文件夹": self.settings.data_dir, "日志": self.settings.log_dir}
+        if self.memory_db is not None:
+            sizes = {"记忆库": self.memory_db.path, **sizes}
+        self.status_page = StatusPage(
+            self.stats,
+            scheduler=self.scheduler,
+            activity_path=self.activity.path,
+            log_path=self.settings.log_dir / self.settings.app.logging.filename,
+            sizes=sizes,
+            describe_backend=self.describe_backend,
+            growth_usage=self.growth.usage_text if self.growth is not None else None,
+            web_usage=self.web.usage_text if self.web is not None else None,
+            learning_usage=self.learning.usage_text if self.learning is not None else None,
+        )
+        window.add_page("运行状态", self.status_page)
+        from ati.dev.startup_page import StartupPage
+
+        self.startup_page = StartupPage(
+            self.autostart, program_dir=program_dir(), data_dir=self.settings.root, quit_app=self.quit
+        )
+        window.add_page("启动与退出", self.startup_page)
+        self.settings_window = window
+        log.info("「设置」窗口已创建")
+
+    def open_dev_panel(self) -> None:
+        """开发者模式：在「设置」窗口最前面加上「动作测试」页（手动输入动作指令，观察执行结果）并打开它。"""
+        from ati.dev.action_panel import ACTION_PAGE_TITLE, ActionPage
+
+        if self.settings_window is None:
+            self._build_settings_window()
+        assert self.settings_window is not None
+        if self.action_page is None:
+            self.action_page = ActionPage(
+                self.executor, self.body, agent=self.agent, describe_backend=self.describe_backend
+            )
+            self.settings_window.add_page(ACTION_PAGE_TITLE, self.action_page, index=0)
+            if self.tray is not None:
+                self.tray.add_action("动作测试", self.open_dev_panel)
+            log.info("开发者模式：「动作测试」页已加入「设置」窗口")
+        self.settings_window.show_page(self.action_page)
+
+    def prompt_parts(self) -> list:
+        """「设置」窗口「提示词」页列出的各部分，按它们在请求里出现的顺序。"""
+        from ati.core.character import IDENTITY_FILE, LORE_FILE, OPTIONAL_FILES
+        from ati.dev.prompts_page import PromptPart
+
+        root = self.settings.root
+        prompts = self.settings.prompts_dir
+        character_dir = self.settings.characters_dir / self.character_id
+
+        def label(path: Path) -> str:
+            try:
+                return path.relative_to(root).as_posix()
+            except ValueError:
+                return str(path)
+
+        def file_part(title: str, path: Path, description: str, required: bool = False) -> PromptPart:
+            return PromptPart(title, description, path=path, label=label(path), required=required)
+
+        def builtin_part(title: str, name: str, description: str) -> PromptPart:
+            path = prompt_files.override_path(prompts, name)
+            return PromptPart(title, description, path=path, label=label(path), builtin=prompt_files.builtin_text(name))
+
+        if self.legacy_prompts:
+            parts = [
+                file_part("系统提示词（旧格式）", prompts / SYSTEM_PROMPT_FILE,
+                          "每次请求的最开头：她是谁，加上说话和行动的规则，写在一份里。"
+                          "有这份文件时，「核心人格」和内置的「说话和行动的规则」都不用。", True),
+            ]
+            if (character_dir / IDENTITY_FILE).is_file():
+                parts.append(file_part("核心人格", character_dir / IDENTITY_FILE, "旧格式里附在角色资料中，每次请求都全文附上。"))
+        else:
+            parts = [
+                file_part("核心人格", character_dir / IDENTITY_FILE,
+                          "每次请求的最开头，就是她本人：她是谁、性格、说话习惯。", True),
+                builtin_part("说话和行动的规则", SYSTEM,
+                             "接在核心人格后面：像真人发消息、这个窗口是什么、怎么行动、输出格式。所有人设通用。"),
+            ]
+        parts += [
+            file_part(name, character_dir / filename, "每次请求都全文附上。") for filename, _attr, name in OPTIONAL_FILES
+        ]
+        parts += [
+            PromptPart("动作协议", "程序根据当前开放的动作生成：返回格式和每个动作的说明。", label="程序生成（src/ati/core/context.py）",
+                       generated=self.context_builder.protocol_text),
+            PromptPart("当前载体的实际情况", "程序写的事实：什么时候会醒、哪些能力还没有。", label="程序生成（src/ati/core/context.py）",
+                       generated=lambda: self.context_builder.carrier_facts),
+            file_part("资料库", character_dir / LORE_FILE, "不全文发送：每次按话题挑出相关的几条，放在「你想起来的事」里。"),
+            builtin_part("决策提示词", DECISION, "每次请求的最后：收到事件之后怎么想、怎么决定。"),
+            builtin_part("记忆整理", MEMORY_EXTRACTION, "空闲时整理长期记忆，单独发送（后面由程序附上输出格式）。"),
+            builtin_part("经验总结", REFLECTION_PROMPT, "空闲时总结经验，单独发送（后面由程序附上输出格式）。"),
+            builtin_part("写日记", DIARY, "每天睡一觉时写日记、周记、章节，单独发送：前面是核心人格，后面由程序附上输出格式。"),
+        ]
+        return parts
+
+    def reload_prompts(self) -> str | None:
+        """重新读取提示词和角色资料，下一次请求开始使用。出错时保持原来的内容，返回出错说明。"""
+        try:
+            character = CharacterLoader(self.settings.characters_dir).load(self.character_id)
+            system_prompt, decision_prompt, legacy = read_prompts(self.settings, character)
+        except (CharacterError, ConfigError) as exc:
+            log.error("重新读取提示词失败，继续使用原来的内容：%s", exc)
+            return str(exc)
+        self.character = character
+        self.legacy_prompts = legacy
+        # 称呼变了：提示词立即用新的；记忆整理也用新的（remember 的说明要重新启动才更新）
+        self.naming = naming_for(self.settings, character)
+        self._configure_growth(system_prompt)
+        self.memory_settings = self.memory_settings.model_copy(
+            update={"user_name": self.naming.user_name, "self_name": self.naming.self_name}
+        )
+        if self.consolidator is not None:
+            self.consolidator.settings = self.memory_settings
+        if self.sleep is not None:
+            self.sleep.settings = self.memory_settings
+        self.context_builder.update_prompts(
+            system_prompt=system_prompt, decision_prompt=decision_prompt, character=character,
+            include_identity=legacy,
+        )
+        self.recollection.lore = Lore(parse_lore(character.lore))
+        if self.semantic is not None:
+            self.semantic.set_lore(self.recollection.lore.entries)
+        log.info("提示词和角色资料已重新读取（资料库 %d 条）", len(self.recollection.lore))
+        return None
+
+    def open_model_config(self) -> None:
+        """打开「模型配置」：填密钥，给每项用途选择服务和模型。"""
+        if self.settings_window is None:
+            self._build_settings_window()
+        self.open_settings(self.model_page)
+        log.info("「模型配置」已打开")
+
+    def _persona_page(self):
+        if self.settings_window is None:
+            self._build_settings_window()
+        return self.persona_page
+
+    def _show_history(self) -> None:
+        """把上次最后的几条聊天记录放回窗口（从长期记忆里取，每个人设是自己的那份）。"""
+        limit = self.settings.app.window.history_on_start
+        if not limit or self.memory_store is None:
+            return
+        try:
+            rows = self.memory_store.recent_window_history(limit)
+        except Exception:  # noqa: BLE001 - 读不出来就从空白开始，不影响启动
+            log.exception("读取以前的聊天记录失败，窗口从空白开始")
+            return
+        if not rows:
+            return
+        ended = time.strftime("%m-%d %H:%M", time.localtime(rows[-1]["at"]))
+        self.body.show_chat_history(rows, ended)
+        log.info("窗口里放回了之前的 %d 条聊天记录", len(rows))
+
+    def _restore_window_layout(self) -> bool:
+        """照上一次退出时的样子摆窗口、设字号和文字颜色、置顶（[window] remember_layout 打开时）。恢复了返回 True。"""
+        if not self.settings.app.window.remember_layout:
+            return False
+        layout = self.window_layout.load()
+        if layout is None:
+            return False
+        window = self.body.window
+        window.mark_programmatic_change()  # 不算用户拖动、改大小
+        screen = None
+        if layout.x is not None and layout.y is not None:
+            screen = QGuiApplication.screenAt(QPoint(layout.x + 20, layout.y + 10))
+        area = (screen or window.screen() or QGuiApplication.primaryScreen()).availableGeometry()
+        width = min(max(layout.width, window.minimumWidth()), area.width())
+        height = min(max(layout.height, window.minimumHeight()), area.height())
+        window.resize(width, height)
+        if screen is not None:  # 那个位置还在某块屏幕上才放回去（屏幕拔掉了就让系统摆）
+            window.move(layout.x, layout.y)
+        limits = self.permissions.limits
+        font_size = min(max(layout.font_size, limits.min_font_size), limits.max_font_size)
+        self.body.set_font_size(font_size)
+        if layout.text_color is not None:
+            self.body.set_text_color(layout.text_color)
+        if layout.always_on_top is not None:
+            window.set_always_on_top(layout.always_on_top)
+        log.info(
+            "照上一次退出时的样子摆窗口：%d×%d%s，字号 %d，文字颜色 %s，%s",
+            width, height, f"，位置 ({layout.x}, {layout.y})" if screen is not None else "（原来的位置不在屏幕上，由系统摆）",
+            font_size, window.display.character_color, "置顶" if window.is_always_on_top else "不置顶",
+        )
+        return True
+
+    def _save_window_layout(self) -> None:
+        """退出时记下窗口的位置、大小、她的字号和文字颜色、置顶没有，下次启动时恢复。透明度不记。"""
+        if not self._window_shown or not self.settings.app.window.remember_layout:
+            return
+        window = self.body.window
+        x: int | None = window.x()
+        y: int | None = window.y()
+        size = window.size()
+        if window.isMaximized() or window.isMinimized() or window.isFullScreen():
+            # 记还原以后的大小；位置用上一次记下的（最小化、最大化时的位置不是平时的位置）
+            size = window.normalGeometry().size()
+            previous = self.window_layout.load()
+            x, y = (previous.x, previous.y) if previous is not None else (None, None)
+        layout = WindowLayout(
+            x=x, y=y, width=size.width(), height=size.height(),
+            font_size=window.display.character_font_size,
+            text_color=window.display.character_color,
+            always_on_top=window.is_always_on_top,
+        )
+        self.window_layout.save(layout)
+        log.info(
+            "记下了窗口的位置和大小（%s×%s，字号 %d，文字颜色 %s，%s），下次启动时恢复",
+            layout.width, layout.height, layout.font_size, layout.text_color, "置顶" if layout.always_on_top else "不置顶",
+        )
+
+    def start(self) -> None:
+        if self.tray is not None:
+            self.tray.show()
+        restored = self._restore_window_layout()
+        self.body.window_controller.show()
+        self._window_shown = True
+        if restored:
+            # 显示出来、系统加上标题栏以后再看一次：换了屏幕、改了分辨率时放回屏幕里
+            from ati.dev.text_viewer import keep_on_screen
+
+            QTimer.singleShot(0, lambda: keep_on_screen(self.body.window))
+        self._show_history()
+        if self.startup_problem:
+            self.body.show_notice(STARTUP_FALLBACK_NOTICE.format(problem=self.startup_problem))
+        if self.provider.type_name == "mock":
+            self.body.show_notice(MOCK_NOTICE)
+        if self.memory_notice:
+            self.body.show_notice(self.memory_notice)
+        if self.first_run and self.character_id == EXAMPLE_PERSONA:
+            # 第一次使用、用的又是自带的示例：告诉用户在哪里换成自己的角色
+            self.body.show_notice(FIRST_RUN_NOTICE.format(name=self.naming.name))
+            QTimer.singleShot(0, lambda: self.open_settings(self._persona_page()))
+        log.info(
+            "窗口已显示（托盘：%s，模型后端：%s）",
+            "可用" if self.tray is not None else "不可用",
+            self.describe_backend(),
+        )
+        autonomy = self.scheduler.settings
+        log.info(
+            "自主活动：%s（间隔 %d–%d 秒，默认 %d 秒，每日上限 %s）",
+            "开启" if autonomy.enabled else "关闭",
+            autonomy.min_wake_seconds,
+            autonomy.max_wake_seconds,
+            autonomy.default_wake_seconds,
+            autonomy.daily_call_budget or "不限",
+        )
+        log.info(
+            "能力：%s（%d 项）",
+            self.capabilities.level,
+            len(self.capabilities.granted),
+        )
+        if self.settings.app.environment.idle_detection:
+            self.idle_monitor.start()
+        self.events.publish(Event(APP_STARTED))
+        if self.reminders is not None:
+            # 到了日子的事：和启动这一次一起告诉她（启动时不醒，就很快单独叫醒一次）
+            self.reminders.check()
+        if self.consolidator is not None:
+            # 上一次运行没整理完的，空闲时接着整理
+            self.consolidator.schedule_check()
+        if self.sleep is not None:
+            # 该睡了（例如昨晚程序没开着）：等她先和用户打过招呼，空闲了再睡
+            self.sleep.schedule_check(SLEEP_AFTER_START_MS)
+
+    @Slot()
+    def _on_window_closed(self) -> None:
+        # 没有托盘时，用户关闭窗口就是退出程序。退出过程中自己关窗不算。
+        if not self._shut_down:
+            log.info("用户关闭了窗口，程序退出")
+            self.quit()
+
+    @Slot()
+    def quit(self) -> None:
+        """用户要求退出：停止一切活动并结束程序。任何情况下都不得阻止退出。"""
+        self.shutdown()
+        self._qt_app.exit(EXIT_OK)
+
+    def shutdown(self) -> None:
+        """取消全部动作、停止输出、丢弃未完成的模型请求、移除托盘图标。可以重复调用。"""
+        if self._shut_down:
+            return
+        self._shut_down = True
+        pending = self.executor.pending_count
+        self.events.publish(Event(APP_SHUTDOWN))
+        self.scheduler.stop()
+        self.idle_monitor.stop()
+        self.agent.shutdown()
+        self.executor.shutdown()
+        self.body.cancel_output()
+        self.runner.shutdown()
+        self._close_memory()
+        if self.model_page is not None:
+            self.model_page.shutdown()
+        if self.settings_window is not None:
+            self.settings_window.force_close()
+        if self.tray is not None:
+            self.tray.hide()
+        self._save_window_layout()
+        self.body.window.force_close()
+        log.info("已停止活动（取消了 %d 条未完成的动作）", pending)
+        self.stats.detach()
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="ati", description="Augustine — Text Interface")
+    parser.add_argument("--version", action="version", version=f"ATI {__version__}")
+    parser.add_argument(
+        "--smoke-test",
+        action="store_true",
+        help=f"启动后 {SMOKE_TEST_MS} 毫秒自动退出，用于验证程序能否正常启动和退出",
+    )
+    parser.add_argument(
+        "--auto-quit-ms",
+        type=int,
+        default=0,
+        metavar="毫秒",
+        help="启动后经过指定毫秒数自动退出（0 表示不自动退出）",
+    )
+    parser.add_argument(
+        "--dev-panel",
+        action="store_true",
+        help="开发者模式：「设置」窗口里多一页「动作测试」，可以手动输入 JSON 动作指令",
+    )
+    parser.add_argument(
+        "--model-config",
+        action="store_true",
+        help="同时打开「模型配置」界面。对话用的模型后端无法使用时（例如还没填密钥），临时改用测试后端启动",
+    )
+    parser.add_argument(
+        "--provider",
+        metavar="名称",
+        help="这一次运行使用 config/models.toml 中的哪个模型后端（不填则使用其中的 active）",
+    )
+    parser.add_argument(
+        "--no-autonomy",
+        action="store_true",
+        help="这一次运行不自主唤醒（只在收到你的消息时调用模型）。保存的设置不变",
+    )
+    parser.add_argument(
+        "--autostart",
+        action="store_true",
+        help="开机自动启动时由系统加上（只用来在日志里注明是开机启动的）",
+    )
+    parser.add_argument(
+        "--check-model",
+        action="store_true",
+        help="不打开窗口，只向模型后端发送一次连接测试并显示结果",
+    )
+    return parser.parse_args(argv)
+
+
+def configure_qt_application(qt_app: QApplication, settings: Settings) -> None:
+    qt_app.setApplicationName(settings.app.app.name)
+    qt_app.setApplicationVersion(__version__)
+    # 程序可以只留在托盘里运行，所以最后一个窗口关闭时不自动退出
+    qt_app.setQuitOnLastWindowClosed(False)
+    # 让系统标题栏和菜单使用深色，与黑色窗口一致（Qt 6.8 起支持）
+    style_hints = qt_app.styleHints()
+    if hasattr(style_hints, "setColorScheme"):
+        style_hints.setColorScheme(Qt.ColorScheme.Dark)
+
+
+def _run_model_check(settings: Settings, provider_name: str | None) -> int:
+    """`--check-model`：不打开窗口，只做一次连接测试。结果显示在控制台，同时记入日志文件。"""
+    from ati.dev.check_model import check_model
+
+    # 结果已经直接显示给用户，所以日志只写文件，避免同样的内容在控制台出现两遍
+    setup_logging(settings.app.logging.model_copy(update={"console": False}), settings.log_dir)
+    install_excepthook()
+    check_log = logging.getLogger("ati.check")
+    check_log.info("ATI %s 模型后端连接测试", __version__)
+
+    def report(line: str) -> None:
+        print(line, flush=True)
+        check_log.info("%s", line.strip())
+
+    code = check_model(settings, SecretStore(settings.root), provider_name, out=report)
+    check_log.info("连接测试结束，退出码 %d", code)
+    shutdown_logging()
+    return code
+
+
+def run(argv: Sequence[str] | None = None, root: Path | str | None = None) -> int:
+    """启动程序并返回进程退出码。"""
+    args = parse_args(argv)
+
+    if sys.stderr is not None and hasattr(sys.stderr, "reconfigure"):
+        # 控制台编码无法表示某些字符时改为转义输出，避免日志输出本身报错
+        sys.stderr.reconfigure(errors="backslashreplace")
+
+    copied: list[str] = []
+    if root is None:
+        # 用户数据文件夹（默认「文档\Augustine」）。第一次使用时从项目或程序自带的默认内容复制一份，从不覆盖。
+        root = resolve_home()
+        try:
+            copied = [] if home_is_explicit() else prepare_home(root)
+        except OSError as exc:
+            fallback = LoggingSection()
+            setup_logging(fallback, seed_dir() / fallback.directory)
+            log.error("无法准备用户数据文件夹 %s：%s", root, exc)
+            shutdown_logging()
+            return EXIT_CONFIG_ERROR
+    manager = SettingsManager(root)
+    try:
+        settings = manager.load()
+    except ConfigError as exc:
+        # 配置不可用时仍然用默认日志设置把错误记录下来
+        fallback = LoggingSection()
+        setup_logging(fallback, manager.root / fallback.directory)
+        log.error("配置加载失败：%s", exc)
+        shutdown_logging()
+        return EXIT_CONFIG_ERROR
+
+    if args.check_model:
+        return _run_model_check(settings, args.provider)
+
+    setup_logging(settings.app.logging, settings.log_dir)
+    install_excepthook()
+    log.info("ATI %s 启动，数据文件夹：%s（程序：%s）", __version__, settings.root, program_dir())
+    if copied:
+        log.info(
+            "第一次使用这个数据文件夹：从 %s 复制了 %d 个文件（只复制，没有删除或覆盖任何东西）",
+            seed_dir(),
+            len(copied),
+        )
+    log.info(
+        "配置已加载：窗口 %d×%d，模型后端 %s，允许的动作 %d 个",
+        settings.app.window.width,
+        settings.app.window.height,
+        args.provider or settings.models.chat_provider,
+        sum(1 for allowed in settings.permissions.actions.values() if allowed),
+    )
+
+    qt_app = QApplication.instance() or QApplication(sys.argv[:1])
+    configure_qt_application(qt_app, settings)
+    if args.autostart:
+        log.info("这次是开机自动启动的")
+
+    # 同一个数据文件夹只运行一个程序：已经有一个在运行时，让它把窗口显示出来，这次直接退出
+    from ati.system.single_instance import SingleInstance
+
+    instance = SingleInstance(settings.data_dir)
+    if not instance.acquire():
+        delivered = instance.notify_running()
+        log.info(
+            "ATI 已经在运行（数据文件夹 %s）。%s，这次启动不再开第二个",
+            settings.data_dir,
+            "已经让它把窗口显示出来" if delivered else "没能通知到它",
+        )
+        shutdown_logging()
+        return EXIT_OK
+
+    try:
+        application = AtiApplication(
+            settings,
+            qt_app,
+            provider_name=args.provider,
+            fallback_to_mock=args.model_config,
+            autonomy=not args.no_autonomy,
+            first_run=bool(copied),
+        )
+    except LLMProviderError as exc:
+        log.error("模型后端创建失败：%s", exc)
+        instance.release()
+        shutdown_logging()
+        return EXIT_PROVIDER_ERROR
+    except CharacterError as exc:
+        log.error("角色资料加载失败：%s", exc)
+        instance.release()
+        shutdown_logging()
+        return EXIT_CHARACTER_ERROR
+    except ConfigError as exc:
+        log.error("配置加载失败：%s", exc)
+        instance.release()
+        shutdown_logging()
+        return EXIT_CONFIG_ERROR
+
+    instance.show_requested.connect(application.body.window_controller.show)
+    qt_app.aboutToQuit.connect(application.shutdown)
+    qt_app.aboutToQuit.connect(instance.release)
+    application.start()
+    if args.dev_panel:
+        application.open_dev_panel()
+    if args.model_config:
+        application.open_model_config()
+
+    quit_after = args.auto_quit_ms or (SMOKE_TEST_MS if args.smoke_test else 0)
+    if quit_after > 0:
+        log.info("将在 %d 毫秒后自动退出", quit_after)
+        QTimer.singleShot(quit_after, application.quit)
+
+    code = qt_app.exec()
+    application.shutdown()
+    instance.release()
+    log.info("程序正常退出，退出码 %d", code)
+    shutdown_logging()
+    return code
+
+
+def main() -> None:
+    sys.exit(run())
