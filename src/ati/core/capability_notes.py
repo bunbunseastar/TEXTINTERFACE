@@ -1,0 +1,108 @@
+"""开放、收回能力时告诉角色的事实：这项能力叫什么、怎么用、有什么限制。
+
+只陈述工具本身（和动作协议里的说明一致），不告诉她应该怎么想、怎么做。
+用法和限制都来自程序真实的设置（permissions.toml 的 [limits]、自主活动的间隔）。
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+
+from ati.actions.permissions import PermissionManager
+from ati.actions.registry import ActionRegistry
+from ati.core.capabilities import CAPABILITY_NAMES, SCHEDULE_WAKE
+from ati.core.protocol import describe_actions
+from ati.settings.manager import AutonomySection, LimitsSection
+
+
+def _number(value: float) -> str:
+    return f"{value:g}"
+
+
+def limits_of(name: str, limits: LimitsSection) -> str:
+    """一项能力的数值限制（没有特别限制时为空字符串）。"""
+    if name == "type_text":
+        return (
+            f"一段最多 {limits.max_text_length} 个字（超过会被拒绝）；"
+            f"自己指定速度时最快每秒 {_number(limits.max_typing_speed)} 个字。"
+        )
+    if name == "append_text":
+        return f"一段最多 {limits.max_text_length} 个字（超过会被拒绝）。"
+    if name == "wait":
+        return f"一次最多等 {_number(limits.max_wait_seconds)} 秒（超过会被拒绝）。"
+    if name == "set_font_size":
+        return f"字号范围 {limits.min_font_size}–{limits.max_font_size} pt，超出时按最近的值执行。"
+    if name == "resize_window":
+        return (
+            f"内容区域最大 {limits.max_window_width}×{limits.max_window_height} 像素，"
+            "也不会超出屏幕；超出时按能做到的最大值执行。"
+        )
+    if name == "move_window":
+        return "窗口不会被移出屏幕可见区域；超出时停在边上。"
+    if name == "set_opacity":
+        return f"不透明度最低 {_number(limits.min_opacity)}（1 是完全不透明），超出时按最近的值执行。"
+    if name == "show_window":
+        if limits.allow_reappear_after_user_close:
+            return "用户亲手关掉窗口之后，也可以重新显示。"
+        return "用户亲手关掉窗口之后，不能自己重新显示，只有用户能把它打开。"
+    if name == "hide_window":
+        return "只有系统托盘图标可用（用户找得回窗口）时才会执行。"
+    if name == "offer_choices":
+        return (
+            f"一组最多 {limits.max_choice_options} 项，每项最多 {limits.max_choice_length} 个字（超过会被拒绝）；"
+            "同一时间只开着一组，用户点了、你收回了、或者你放了新的，这组就结束。"
+        )
+    if name == "draw_picture":
+        return f"最大 {limits.max_picture_size}×{limits.max_picture_size} 格，最多 9 种颜色（超过会被拒绝）。"
+    return ""
+
+
+#: 开放这项能力之后，每次事件会多附上什么（被动知道的事）
+PASSIVE_NOTES: dict[str, str] = {
+    "observe_body": "之后每次事件都会附上「身体状态」：窗口现在的样子和可用范围。",
+    "get_time": "之后每次事件都会附上「周围」：现在的日期、星期和时间。",
+    "get_idle_state": "之后每次事件的「周围」里会写电脑前可能有没有人；电脑前有人回来时也会告诉你（不会很频繁）。",
+}
+
+
+def describe_unlocked(
+    names: Iterable[str],
+    *,
+    registry: ActionRegistry,
+    permissions: PermissionManager,
+    autonomy: Callable[[], AutonomySection],
+) -> list[str]:
+    """新开放的能力，每项一句。permissions.toml 不允许的动作不算（她仍然用不了），不写进去。"""
+    lines: list[str] = []
+    for name in names:
+        label = CAPABILITY_NAMES.get(name, name)
+        if name == SCHEDULE_WAKE:
+            settings = autonomy()
+            lines.append(
+                f"「{label}」：决定里可以附带 next_wake_seconds（数字，单位秒），表示希望多久之后再自主醒来。"
+                f"程序会把它限制在 {settings.min_wake_seconds}–{settings.max_wake_seconds} 秒之间；"
+                f"不写时按 {settings.default_wake_seconds} 秒。用户发来消息时随时会醒来，不受它影响。"
+            )
+            continue
+        if not permissions.is_configured(name) or name not in registry:
+            continue
+        usage = describe_actions(registry, [name]).removeprefix("- ")
+        parts = [f"「{label}」：{usage}"]
+        limit = limits_of(name, permissions.limits)
+        if limit:
+            parts.append(f"限制：{limit}")
+        if name in PASSIVE_NOTES:
+            parts.append(PASSIVE_NOTES[name])
+        lines.append(" ".join(parts))
+    return lines
+
+
+def describe_revoked(names: Iterable[str], *, permissions: PermissionManager) -> list[str]:
+    """收回的能力，每项一句。permissions.toml 本来就不允许的动作，收回前后都用不了，不写进去。"""
+    lines: list[str] = []
+    for name in names:
+        label = CAPABILITY_NAMES.get(name, name)
+        if name == SCHEDULE_WAKE:
+            lines.append(f"「{label}」：之后决定里的 next_wake_seconds 不起作用，程序按默认间隔叫醒你。")
+        elif permissions.is_configured(name):
+            lines.append(f"「{label}」（{name}）：之后再用会被拒绝。")
+    return lines

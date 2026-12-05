@@ -1,0 +1,174 @@
+# 模型后端配置。
+#
+# 最省事的办法是不改这个文件：双击「模型配置.cmd」，在界面里填密钥、选服务和模型。
+# 界面里的选择保存在 data/model_choices.toml，优先于这里的 active；密钥保存在 .env。
+# 这个文件不会被程序改动。
+#
+# active 指向下面 [providers.<名称>] 中的一项：没有在界面里选过时，对话使用它。
+# 运行中可以在托盘图标的右键菜单「模型后端」里临时切换（只在本次运行期间有效，对话不会丢）。
+#
+# API Key 不写在这里。这里只写「保存密钥的变量名」（api_key_env），
+# 密钥本身放在项目根目录的 .env 文件里：用「模型配置」界面或双击「配置密钥.cmd」填写。
+# 改完配置后，双击「检查模型.cmd」可以测试能不能连上。
+#
+# 每一项里的 label 是界面上显示的名字，models 是界面上「模型」下拉框里的备选名称（只是方便挑选）。
+#
+# 手动改的话：用哪一家，就把 active 改成它的名称，例如 active = "deepseek"。可以使用的名称：
+#   mock（测试，不是模型）  ollama（本机模型）
+#   claude  deepseek  openrouter  openai  gemini  kimi  zhipu  siliconflow
+#   online（上面没有列出的其他服务，自己填地址）
+#
+# 下面各家的接口地址和模型名称取自它们的官方文档（2026-12-04）。模型更新很快，
+# 如果「检查模型.cmd」提示找不到模型，请到服务商的网站查看现在的模型名称并改掉 model 那一行。
+
+active = "mock"
+
+# ---- 测试后端：不联网，不是真实模型 ----
+[providers.mock]
+type = "mock"
+label = "测试后端（不是模型）"
+model = "mock-echo"
+# 默认行为：把你发送的文字原样回显，并加上 [mock] 标记。
+# 可选：自定义测试数据，按顺序循环返回。
+# responses = ["[mock] 第一条测试数据", "[mock] 第二条测试数据"]
+# 可选：模拟模型的等待时间（毫秒），用来检查等待期间界面是否仍然流畅。
+# latency_ms = 1500
+
+# ---- 本地模型：Ollama ----
+# 需要先安装并启动 Ollama，再下载模型（例如在命令行运行 ollama pull 模型名）。
+[providers.ollama]
+type = "ollama"
+label = "Ollama（本机模型）"
+model = "qwen3:8b"                      # 只是示例。改成 ollama list 里显示的名字
+base_url = "http://127.0.0.1:11434"
+timeout_seconds = 180                   # 本地模型第一次加载比较慢
+num_ctx = 8192                          # 上下文长度。角色资料较长时不能太小，否则开头的设定会被截掉
+# temperature = 0.8
+# max_tokens = 1024                     # 单次回复最多生成多少 token
+# think = false                         # 让支持「思考」的模型跳过思考，回应更快
+# structured_output = "json_schema"     # json_schema / json_object / none
+
+# ---- Claude（Anthropic 官方接口） ----
+# 密钥在 console.anthropic.com 申请，填到 .env 的 ANTHROPIC_API_KEY= 后面。
+[providers.claude]
+type = "anthropic"
+label = "Claude（Anthropic）"
+models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+model = "claude-opus-5-5"               # 其他可选：claude-sonnet-5-5（便宜一半）、claude-haiku-5-5（最快最便宜）、claude-fable-5-2（最强也最贵）
+api_key_env = "ANTHROPIC_API_KEY"
+timeout_seconds = 180                   # 一次请求最多等多久（秒），包括模型思考的时间
+max_tokens = 8192                       # 输出长度上限。思考也算在里面，不要设得太小
+# effort = "low"                        # 思考的投入程度：low / medium / high / xhigh / max。越低越快、越省钱；不写就用模型的默认值
+# prompt_cache = true                   # 缓存角色资料和动作说明，重复的部分按很低的价格计费
+# structured_output = "json_schema"     # json_schema / none
+# use_system_proxy = true               # 是否使用系统代理
+# base_url = "https://api.anthropic.com"  # 一般不用改
+
+# ---- DeepSeek ----
+# 密钥在 platform.deepseek.com 申请，填到 .env 的 DEEPSEEK_API_KEY= 后面。
+[providers.deepseek]
+type = "api"
+label = "DeepSeek"
+models = ["deepseek-flash", "deepseek-v4-pro"]
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"                # 其他可选：deepseek-v4-pro（更强，更慢更贵）
+api_key_env = "DEEPSEEK_API_KEY"
+timeout_seconds = 120
+structured_output = "json_object"       # DeepSeek 只支持 json_object
+# 这个模型默认会先「思考」再回答，回应会慢一些。想让它不思考、回应更快，去掉下面两行开头的 #：
+# [providers.deepseek.extra_body]
+# thinking = { type = "disabled" }
+
+# ---- OpenRouter：一个密钥可以用很多家的模型 ----
+# 密钥在 openrouter.ai 申请，填到 .env 的 OPENROUTER_API_KEY= 后面。
+[providers.openrouter]
+type = "api"
+label = "OpenRouter"
+base_url = "https://openrouter.ai/api/v1"
+model = "~anthropic/claude-sonnet-latest"   # 只是示例。到 openrouter.ai/models 找到想用的模型，把它的 ID 复制到这里
+api_key_env = "OPENROUTER_API_KEY"
+timeout_seconds = 120
+structured_output = "json_object"       # json_schema / json_object / tool / none。模型不支持时程序会自动换成更简单的方式
+
+# ---- OpenAI ----
+# 密钥填到 .env 的 OPENAI_API_KEY= 后面。
+[providers.openai]
+type = "api"
+label = "OpenAI"
+models = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+base_url = "https://api.openai.com/v1"
+model = "gpt-6.2-sol"                   # 其他可选：gpt-6.2-astra（最强）、gpt-6.1-terra、gpt-6-luna（最便宜）
+api_key_env = "OPENAI_API_KEY"
+timeout_seconds = 120
+structured_output = "json_schema"
+max_tokens_field = "max_completion_tokens"  # OpenAI 已经不用 max_tokens 这个名字了
+# max_tokens = 4096
+
+# ---- Google Gemini ----
+# 密钥在 aistudio.google.com 申请，填到 .env 的 GEMINI_API_KEY= 后面。
+[providers.gemini]
+type = "api"
+label = "Google Gemini"
+models = ["gemini-4-hydrogen", "gemini-3.8-flash"]
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+model = "gemini-4-hydrogen"             # 其他可选：gemini-3.8-flash
+api_key_env = "GEMINI_API_KEY"
+timeout_seconds = 120
+structured_output = "json_object"
+
+# ---- Kimi（月之暗面 Moonshot） ----
+# 密钥在 platform.moonshot.cn 申请，填到 .env 的 MOONSHOT_API_KEY= 后面。
+[providers.kimi]
+type = "api"
+label = "Kimi（月之暗面）"
+models = ["kimi-k3.1-pro", "kimi-k3"]
+base_url = "https://api.moonshot.cn/v1"
+model = "kimi-k3.1-pro"                 # 其他可选：kimi-k3
+api_key_env = "MOONSHOT_API_KEY"
+timeout_seconds = 180                   # 这个系列的模型总是先思考再回答，比较慢
+structured_output = "json_object"
+max_tokens_field = "max_completion_tokens"
+# 想让它少思考一点、回应更快，去掉下面两行开头的 #：
+# [providers.kimi.extra_body]
+# reasoning_effort = "low"
+
+# ---- 智谱 GLM ----
+# 密钥在 open.bigmodel.cn 申请，填到 .env 的 ZHIPU_API_KEY= 后面。
+[providers.zhipu]
+type = "api"
+label = "智谱 GLM"
+models = ["glm-5.4", "glm-5.3-flash"]
+base_url = "https://open.bigmodel.cn/api/paas/v4"
+model = "glm-5.4"                       # 其他可选：glm-5.3-flash
+api_key_env = "ZHIPU_API_KEY"
+timeout_seconds = 180
+structured_output = "json_object"
+
+# ---- 硅基流动 SiliconFlow：一个密钥可以用很多开源模型 ----
+# 密钥在 cloud.siliconflow.cn 申请，填到 .env 的 SILICONFLOW_API_KEY= 后面。
+[providers.siliconflow]
+type = "api"
+label = "硅基流动 SiliconFlow"
+base_url = "https://api.siliconflow.cn/v1"
+model = "deepseek-ai/DeepSeek-V4-Flash" # 只是示例。到 cloud.siliconflow.cn 的模型列表里复制想用的模型名称
+api_key_env = "SILICONFLOW_API_KEY"
+timeout_seconds = 120
+structured_output = "json_object"
+
+# ---- 其他在线服务：OpenAI 兼容接口 ----
+# 上面没有列出的服务（例如阿里云百炼），大多也提供这种接口。按服务商的文档填写 base_url 和 model。
+[providers.online]
+type = "api"
+label = "其他在线服务（自己填地址）"
+base_url = "https://api.example.com/v1" # 改成服务商文档里的接口地址（写到 /chat/completions 的上一级）
+model = "model-name"                    # 改成服务商文档里的模型名称
+api_key_env = "ATI_API_KEY"             # 密钥的变量名，要和 .env 里等号左边的名字一致
+timeout_seconds = 90                    # 一次请求最多等多久（秒）
+# temperature = 0.8
+# max_tokens = 1024
+# max_tokens_field = "max_tokens"       # 有的服务要求写成 max_completion_tokens
+# structured_output = "json_object"     # json_schema / json_object / tool / none
+# use_system_proxy = true               # 是否使用系统代理
+# 服务商专属的额外参数，原样附加到请求里：
+# [providers.online.extra_body]
+# enable_thinking = false

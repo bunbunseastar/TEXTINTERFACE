@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "augustine-text-interface"
+version = "1.9.2"
+description = "Augustine — Text Interface (ATI): 具有持续记忆、自主活动和窗口控制能力的桌面 AI 角色程序"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # PySide6-Essentials 提供 QtCore / QtGui / QtWidgets，导入名仍为 PySide6。
+    # 不安装体积更大的 PySide6-Addons（3D、WebEngine 等），本项目用不到。
+    "PySide6-Essentials>=6.7",
+    "pydantic>=2.7",
+    # Anthropic 官方 SDK，只有 type = "anthropic" 的模型后端（Claude 原生接口）使用。
+    # 1.x 是目前有文档可依的主版本；升级到新的主版本前要先核对接口变化。
+    "anthropic>=1.0,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+# 只有打包（打包.cmd）时才需要
+build = [
+    "pyinstaller>=6.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# 程序内置的提示词和新建人设用的模板
+ati = ["builtin_prompts/*.md", "persona_template/*.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"

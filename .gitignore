@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# 机密：API Key 等只放在 .env，不得提交
+.env
+.env.*
+!.env.example
+
+# 运行数据：角色的记忆、备份和日志属于用户数据，不进入版本库
+data/*
+!data/.gitkeep
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

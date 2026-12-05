@@ -1,0 +1,8 @@
+# 所有文本文件统一使用 LF 换行，避免提示词和角色资料在检出时被改写为 CRLF。
+* text=auto eol=lf
+# Windows 批处理文件必须使用 CRLF，否则 goto 标签可能失效。
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.sqlite3 binary
