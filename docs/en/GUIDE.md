@@ -14,6 +14,8 @@ This guide covers everything you need to install, configure and live with ATI. T
 - [Self-knowledge](#self-knowledge)
 - [Web access](#web-access)
 - [Self-directed learning](#self-directed-learning)
+- [Emotions](#emotions)
+- [Body language and wishes](#body-language-and-wishes)
 - [Safety model](#safety-model)
 - [Your data](#your-data)
 - [Development](#development)
@@ -85,11 +87,11 @@ The built-in rules (how to speak, how to act, memory consolidation) are separate
 | Level | Adds |
 | --- | --- |
 | L0 Text | type text, write a block of text |
-| L1 Own experience | wait, remember, recall, finish a task, choose when to wake next |
-| L2 Text expression | font size, text colour, clear the window |
-| L3 Window body | resize, move, opacity, minimise, restore, show, hide |
+| L1 Own experience | wait, remember, recall, finish a task, choose when to wake next, feel her own emotions |
+| L2 Text expression | font size, text colour, clear the window, shout a line in huge letters |
+| L3 Window body | resize, move, opacity, minimise, restore, show, hide, wiggle or jump, pop out in front of the screen |
 | L4 Perception | observe her window, know the time, know whether someone is at the computer (idle time only, never keystrokes) |
-| L5 Interaction | clickable choices, pixel pictures (up to 64×64), withdraw choices |
+| L5 Interaction | clickable choices, pixel pictures (up to 64×64), withdraw choices, ask you for something |
 | L6 Learning | web search, read web pages, keep a list of things to learn, study in the background |
 
 The default for a new installation is L5. When you unlock a capability she is woken once and told, factually, what it does and its limits. If your `permissions.toml` predates an action, the page shows an 「允许新动作」 (allow new actions) button that adds the missing lines.
@@ -140,6 +142,36 @@ Defaults:
 - 2 searches and 3 pages per session.
 
 On the same page you can pause learning, stop a running session, drop or delete topics, and inspect every session step by step.
+
+## Emotions
+
+She has three numbers, computed by the program from what happens and from the time of day, stored in her memory database:
+
+| Number | Range | Changes when |
+| --- | --- | --- |
+| Mood | −100 to 100 | Up when you write to her, click her choices or shake her window, or when she finishes studying something; down when an action is refused or the model fails to answer. With nothing happening it halves every three hours |
+| Energy | 0 to 100 | Follows the time of day (high in the morning and afternoon, low at night); talking a lot costs a little |
+| Boredom | 0 to 100 | Rises by 15 per hour while nobody talks to her (slower at night); drops to almost zero when you do |
+
+There are also nine basic feelings (0 to 100): curiosity, happiness, worry, sadness, boredom, tiredness, jealousy (at most 40), anger and surprise. Boredom is the number above and tiredness is 100 minus energy. Each has its own baseline and half-life (surprise fades in fifteen minutes, sadness in four hours). Events move them too, and a hidden "stress" rises with sadness, worry and anger. When two are high at once they form a combination (eight of them, e.g. hurt = sadness + anger, eager = happiness + curiosity). She is told only which two are high and what that state is often like, never the combination's name, and decides herself how to show it. Baselines, half-lives and thresholds come from [dsh-emotion-state](https://github.com/zxl176463834/dsh-emotion-state) (MIT); its trust, ledgers and per-turn model judging were not ported.
+
+She can also state her own feeling in a decision (`feeling`: one of eighteen words, an intensity 1–3 and a short reason). The program pulls the numbers a step toward it without overwriting them. The program does not understand what your words mean: if something you said changed how she feels, it only counts when she says so.
+
+With the L1 capability 「感受自己的情绪」 (feel her own emotions) she sees a section 「你现在的状态」 (your current state) with every decision: the numbers, a label and the recent causes. It only states facts and never tells her how to talk. Without the capability the numbers are still computed, but she does not see them and her `feeling` is ignored.
+
+「设置」→「她的情绪」 (Settings → Her emotions) shows the current state with a radar chart of the nine feelings and the current combinations, a curve for any day and a table of every change with its cause (double-click a row for details). 「让她回到平静」 (calm her down) resets mood and boredom to 0 and energy to the normal value for the time of day. Nothing of this is shown in her window. The idea and the mood formula come from [dsh-emotion](https://github.com/Fyue7/dsh-emotion) (MIT).
+
+## Body language and wishes
+
+Since 1.11.0 the window can also be used playfully:
+
+- **Pop out** (`pop_out`): she jumps in front of other windows, grows to the middle of the screen or fills it, and goes back after a few seconds. She never takes your keyboard focus. At most 3 times an hour and 30 seconds each (`max_pop_outs_per_hour`, `max_pop_out_seconds` in `permissions.toml`; 0 disables it); never during do-not-disturb or pause. If you move, resize or minimise the window meanwhile, she stops and the window stays where you put it.
+- **Wiggle** (`wiggle`): the window shakes or jumps in place.
+- **Shout** (`shout`): one line in huge letters (up to 160 pt by default); later text goes back to the normal size.
+
+Whether and when to do any of this is her decision. The program tells her, as tendencies and never as lines, what people often feel like doing in her current state (bored: make some noise, enlarge the window, pop out; happy: draw, brighter colours …). These come from the built-in prompt 「情绪倾向」 (tendencies), which you can edit in 「设置」→「提示词」, and are attached only when she is actually in that state.
+
+**Wishes** (`want`): she can ask you for something. It goes into 「设置」→「她想要的」 (Settings → Her wishes) and gets a folder `workspace\<persona>\收到的\<number> <item>` in the data folder. Put a file into that folder to give it to her: the program notices (also after a restart), wakes her and tells her the file name, type and size. To refuse, select the wish and click 「不给…」 (decline), optionally with a reason; she is told as well. She cannot open files yet; reading the workspace comes in a later version.
 
 ## Safety model
 

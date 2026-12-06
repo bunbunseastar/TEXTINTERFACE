@@ -842,7 +842,7 @@ def test_main_with_dev_panel(project_root: Path, temp_home: Path):
     assert result.returncode == EXIT_OK, result.stderr
     log_text = read_log(temp_home)
     assert "「动作测试」页已加入「设置」窗口" in log_text
-    assert "允许的动作 27 个" in log_text  # P12 加了 web_search、web_read；P13 加了三个学习的动作
+    assert "允许的动作 31 个" in log_text  # P12 加了 web_search、web_read；P13 加了三个学习的动作；P16 加了 pop_out、wiggle、shout、want
     assert "Traceback" not in log_text and "CRITICAL" not in log_text
 
 

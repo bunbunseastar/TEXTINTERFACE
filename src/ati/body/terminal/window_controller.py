@@ -11,7 +11,7 @@ from PySide6.QtCore import QEasingCurve, QPoint, Qt, QVariantAnimation
 from PySide6.QtGui import QGuiApplication
 
 from ati.body.base import ScreenArea, WindowController, WindowState
-from ati.body.terminal.native_frame import restore_without_activating
+from ati.body.terminal.native_frame import bring_to_front_without_activating, restore_without_activating
 from ati.body.terminal.window import TerminalWindow
 
 #: Qt 的 Windows 平台插件在显示窗口时读取这个属性，决定是否激活窗口
@@ -87,6 +87,15 @@ class TerminalWindowController(WindowController):
 
     def set_always_on_top(self, enabled: bool) -> None:
         self._window.set_always_on_top(enabled)
+
+    def bring_to_front(self) -> None:
+        window = self._window
+        if not window.isVisible() or window.isMinimized():
+            return
+        # 真实的 Windows 桌面上交给系统（不激活窗口）；别的平台用 Qt 的 raise_()，也不激活
+        if QGuiApplication.platformName() == "windows" and bring_to_front_without_activating(int(window.winId())):
+            return
+        window.raise_()
 
     def resize(self, width: int, height: int) -> None:
         self._window.mark_programmatic_change()

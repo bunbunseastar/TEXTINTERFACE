@@ -1,5 +1,27 @@
 # 版本变更记录 / Changelog
 
+## [1.11.0] · 自主意愿与肢体表达 / Body language and wishes
+
+- **肢体表达**：弹出来挡住屏幕（`pop_out`，不抢键盘焦点；每小时最多 3 次、一次最多 30 秒，免打扰和暂停时不做，你动了窗口她就停下）、抖一下跳一下（`wiggle`）、用很大的字喊一句（`shout`）。
+- **情绪倾向**：新的内置提示词「情绪倾向」，无聊、开心……的时候把人常有的倾向告诉她，不写台词，做不做由她决定；可以在「设置」→「提示词」里改。
+- **她想要的**：`want` 记进「设置」→「她想要的」，在 `workspace\<人设>\收到的` 里给每件东西建文件夹，你放进文件就算给了，她会被叫醒并知道收到了什么；也可以点「不给」。记忆库升级到 v9。
+- 能力：L2 加「用很大的字喊一句」，L3 加「抖一下、跳一下」「弹出来挡住屏幕」，L5 加「向用户要东西」。已有的 `permissions.toml` 要在「能力」页点「允许新动作」。
+
+English: new actions `pop_out` (jump in front of the screen without taking focus; limited per hour, never during do-not-disturb), `wiggle` and `shout`; a built-in "tendencies" prompt tells her what people often feel like doing when bored, happy and so on (never lines); `want` lets her ask for something, and dropping a file into that wish's workspace folder gives it to her.
+
+## [1.10.0] · 情绪 / Emotions
+
+- **她有了情绪**：心情（−100–100）、精力（0–100）、无聊（0–100）和一个标签，由程序按发生的事和时间计算，存在记忆库里（数据库升级到 v8，升级前自动备份）。
+  - 你理她、点她的选项、晃她的窗口，心情变好；动作被拒绝、模型出错，心情变差；学完东西，心情和精力小涨；
+  - 心情随时间回到平静，精力跟一天里的时间走，没人理就越来越无聊。
+  - 思路借自 [dsh-emotion](https://github.com/Fyue7/dsh-emotion)（MIT），用 Python 重写，事件换成了她生活里的事。
+- **她自己说**：决定里可以带 `feeling`（十四个心情词之一、强度 1–3、一句为什么），程序把心情往她说的方向拉一大步，但不完全照搬。
+- **能力**：L1 新增「感受自己的情绪」。开放后她每次做决定时看得到「你现在的状态」；没有开放时照样计算，只是她不知道。
+- **「设置」→「她的情绪」**：现在的状态、某一天的曲线、每一次变化的时间和原因（双击看详情）；可以让她回到平静。她的窗口里不显示。
+- **九种情绪和组合**（借自 [dsh-emotion-state](https://github.com/zxl176463834/dsh-emotion-state)，MIT）：好奇、开心、担心、难过、无聊、疲惫、吃醋、生气、惊讶，各自消退；两种同时偏高时是一个组合（委屈、心疼、来劲……八条），告诉她时只说哪两种偏高，不说名字。「她的情绪」页有雷达图。记忆库升级到 v8。
+
+English: the character now has a mood, energy and boredom computed from events and time of day (idea from dsh-emotion, MIT), plus nine basic feelings with their own decay and eight combinations (from dsh-emotion-state, MIT; combinations are never named to her), shown as a radar chart. She can state her own feeling in a decision, which pulls the numbers toward it. New L1 capability "感受自己的情绪" (feel her own emotions) and a new settings page 「她的情绪」 (her emotions) with a daily curve and every change with its cause.
+
 ## [1.9.2] · 2026-12-05 · 第一次公开发布 / First public release
 
 这是第一个公开的版本，包含到目前为止的全部功能：

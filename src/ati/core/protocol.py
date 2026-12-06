@@ -5,7 +5,8 @@
     {"actions": [{"action": "动作名称", "params": {...}}, ...]}
 
 - actions 可以是空列表，代表保持沉默。
-- 可以带 next_wake_seconds（Phase 4 的调度器才会使用，本阶段只记录）。
+- 可以带 next_wake_seconds：希望多久之后再自主醒来。
+- 可以带 feeling（P15）：她自己说现在是什么心情，{"mood": 心情词, "intensity": 1–3, "why": 一句话}。
 - 最外层不允许出现其他键。
 
 这里只负责把文字解析成结构并检查格式。真正的权限检查、数值限制和执行都在动作系统里
@@ -17,12 +18,13 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ati.actions.registry import ActionRegistry
 from ati.actions.schemas import ActionRequest, describe_validation_error
+from ati.emotion.model import FEELING_NAMES
 
 #: 一次决定里动作数量的硬性上限（配置里的上限不能超过它）
 HARD_MAX_ACTIONS_PER_DECISION = 100
@@ -39,6 +41,22 @@ class ModelOutputError(Exception):
     """模型的输出不符合协议。说明文字会反馈给模型，让它改正。"""
 
 
+#: feeling 里「为什么」最长多少字
+MAX_FEELING_WHY = 100
+
+FeelingName = Literal[FEELING_NAMES]  # type: ignore[valid-type]
+
+
+class Feeling(BaseModel):
+    """她自己说的心情（P15）。程序把情绪往这个方向拉一大步，不直接覆盖。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    mood: FeelingName
+    intensity: int = Field(default=2, ge=1, le=3)
+    why: str = Field(default="", max_length=MAX_FEELING_WHY)
+
+
 class ModelDecision(BaseModel):
     """模型的一次决定。"""
 
@@ -47,6 +65,7 @@ class ModelDecision(BaseModel):
     #: 动作指令。每一条的具体内容由动作系统校验。
     actions: list[Any] = Field(max_length=HARD_MAX_ACTIONS_PER_DECISION)
     next_wake_seconds: float | None = Field(default=None, ge=0.0, le=MAX_NEXT_WAKE_SECONDS)
+    feeling: Feeling | None = None
 
     @property
     def is_silent(self) -> bool:
@@ -56,6 +75,8 @@ class ModelDecision(BaseModel):
         data: dict[str, Any] = {"actions": self.actions}
         if self.next_wake_seconds is not None:
             data["next_wake_seconds"] = self.next_wake_seconds
+        if self.feeling is not None:
+            data["feeling"] = self.feeling.model_dump()
         return json.dumps(data, ensure_ascii=False)
 
 
@@ -137,10 +158,24 @@ def validate_actions(registry: ActionRegistry, actions: list[Any]) -> list[str]:
     return problems
 
 
-def decision_schema(action_names: list[str]) -> dict[str, Any]:
+def _feeling_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "mood": {"type": "string", "enum": list(FEELING_NAMES)},
+            "intensity": {"type": "integer"},
+            "why": {"type": "string"},
+        },
+        "required": ["mood", "intensity", "why"],
+        "additionalProperties": False,
+    }
+
+
+def decision_schema(action_names: list[str], *, feeling: bool = False) -> dict[str, Any]:
     """模型输出的 JSON Schema，交给支持结构化输出的后端使用。
 
     只约束外层结构和动作名称；每个动作的参数由程序在收到之后校验。
+    feeling：开放了「感受自己的情绪」时，多一个可选的 feeling。
     """
     action: dict[str, Any] = {"type": "string"}
     if action_names:
@@ -157,6 +192,7 @@ def decision_schema(action_names: list[str]) -> dict[str, Any]:
                 },
             },
             "next_wake_seconds": {"type": ["number", "null"]},
+            **({"feeling": {"anyOf": [_feeling_schema(), {"type": "null"}]}} if feeling else {}),
         },
         "required": ["actions"],
     }
@@ -190,7 +226,9 @@ def _strict_node(schema: Any) -> dict[str, Any]:
     return node
 
 
-def strict_decision_schema(registry: ActionRegistry, action_names: list[str]) -> dict[str, Any] | None:
+def strict_decision_schema(
+    registry: ActionRegistry, action_names: list[str], *, feeling: bool = False
+) -> dict[str, Any] | None:
     """decision_schema 的「严格」写法，交给只接受这种写法的后端（例如 Claude 的结构化输出）。
 
     和 decision_schema 的区别：每一种动作单独列出，连同它的参数有哪些、各是什么类型；
@@ -226,6 +264,7 @@ def strict_decision_schema(registry: ActionRegistry, action_names: list[str]) ->
         "properties": {
             "actions": {"type": "array", "items": {"anyOf": variants}},
             "next_wake_seconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
+            **({"feeling": {"anyOf": [_feeling_schema(), {"type": "null"}]}} if feeling else {}),
         },
         "required": ["actions"],
         "additionalProperties": False,

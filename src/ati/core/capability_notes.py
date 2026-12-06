@@ -9,7 +9,8 @@ from collections.abc import Callable, Iterable
 
 from ati.actions.permissions import PermissionManager
 from ati.actions.registry import ActionRegistry
-from ati.core.capabilities import CAPABILITY_NAMES, SCHEDULE_WAKE
+from ati.core.capabilities import CAPABILITY_NAMES, FEEL_EMOTION, SCHEDULE_WAKE
+from ati.emotion.model import FEELING_NAMES
 from ati.core.protocol import describe_actions
 from ati.settings.manager import AutonomySection, LimitsSection
 
@@ -53,6 +54,15 @@ def limits_of(name: str, limits: LimitsSection) -> str:
         )
     if name == "draw_picture":
         return f"最大 {limits.max_picture_size}×{limits.max_picture_size} 格，最多 9 种颜色（超过会被拒绝）。"
+    if name == "pop_out":
+        if limits.max_pop_outs_per_hour <= 0:
+            return "用户现在设成不让你弹出来（用了会被拒绝）。"
+        return (
+            f"每小时最多 {limits.max_pop_outs_per_hour} 次，一次最多挡 {_number(limits.max_pop_out_seconds)} 秒；"
+            "用户开着免打扰时不行。"
+        )
+    if name == "shout":
+        return f"字最大 {limits.max_shout_font_size} pt。"
     return ""
 
 
@@ -70,6 +80,7 @@ def describe_unlocked(
     registry: ActionRegistry,
     permissions: PermissionManager,
     autonomy: Callable[[], AutonomySection],
+    has_emotion: bool = True,
 ) -> list[str]:
     """新开放的能力，每项一句。permissions.toml 不允许的动作不算（她仍然用不了），不写进去。"""
     lines: list[str] = []
@@ -81,6 +92,16 @@ def describe_unlocked(
                 f"「{label}」：决定里可以附带 next_wake_seconds（数字，单位秒），表示希望多久之后再自主醒来。"
                 f"程序会把它限制在 {settings.min_wake_seconds}–{settings.max_wake_seconds} 秒之间；"
                 f"不写时按 {settings.default_wake_seconds} 秒。用户发来消息时随时会醒来，不受它影响。"
+            )
+            continue
+        if name == FEEL_EMOTION:
+            if not has_emotion:
+                continue
+            lines.append(
+                f"「{label}」：之后每次事件都会附上「你现在的状态」：心情（−100 到 100）、精力（0 到 100）、无聊（0 到 100）"
+                "和最近为什么变了。这些数由程序按发生的事和时间算出来，你不能直接改。"
+                f"决定里可以附带 feeling 说你现在的心情（从{'、'.join(FEELING_NAMES)}里选，强度 1–3，加一句为什么），"
+                "程序会把它算进去，但不会完全照搬。"
             )
             continue
         if not permissions.is_configured(name) or name not in registry:
@@ -96,13 +117,16 @@ def describe_unlocked(
     return lines
 
 
-def describe_revoked(names: Iterable[str], *, permissions: PermissionManager) -> list[str]:
+def describe_revoked(names: Iterable[str], *, permissions: PermissionManager, has_emotion: bool = True) -> list[str]:
     """收回的能力，每项一句。permissions.toml 本来就不允许的动作，收回前后都用不了，不写进去。"""
     lines: list[str] = []
     for name in names:
         label = CAPABILITY_NAMES.get(name, name)
         if name == SCHEDULE_WAKE:
             lines.append(f"「{label}」：之后决定里的 next_wake_seconds 不起作用，程序按默认间隔叫醒你。")
+        elif name == FEEL_EMOTION:
+            if has_emotion:
+                lines.append(f"「{label}」：之后不再附上「你现在的状态」，决定里的 feeling 也不起作用。")
         elif permissions.is_configured(name):
             lines.append(f"「{label}」（{name}）：之后再用会被拒绝。")
     return lines

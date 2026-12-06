@@ -117,6 +117,8 @@ class Agent(QObject):
     request_sent = Signal(object)
     #: 一轮作废了：她还在想，用户又发来了消息，合在一起重新想。(Turn)。这一轮不会再有 turn_finished。
     turn_discarded = Signal(object)
+    #: 收下了用户的一条消息（点选项、点图也算，文字是交给她的那句）：在这条消息的那一轮做决定之前发出
+    user_input = Signal(str)
 
     def __init__(
         self,
@@ -276,6 +278,7 @@ class Agent(QObject):
             self._reply_timer.start(wait)
 
     def _accept_user_input(self, text: str) -> None:
+        self.user_input.emit(text)
         if self._state == STATE_THINKING and self._can_rethink():
             self._rethink_with_new_message()
         self._pending.append(text)

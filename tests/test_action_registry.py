@@ -1,6 +1,9 @@
 """动作注册表、权限管理和权限配置文件。"""
 from __future__ import annotations
 
+from ati.actions.body_language import BODY_LANGUAGE_ACTIONS
+from ati.wishes.actions import WANT
+
 from pathlib import Path
 
 import pytest
@@ -177,7 +180,7 @@ def test_real_permissions_file_lists_every_action(project_root: Path):
 
     assert sorted(permissions.actions) == sorted(
         [*PHASE2_ACTIONS, *ENVIRONMENT_ACTION_NAMES, *MEMORY_ACTION_NAMES, *INTERACTION_ACTIONS, *WEB_ACTION_NAMES,
-         *LEARNING_ACTION_NAMES]
+         *LEARNING_ACTION_NAMES, *BODY_LANGUAGE_ACTIONS, WANT]
     )
     assert all(value is True for value in permissions.actions.values())
     limits = permissions.limits

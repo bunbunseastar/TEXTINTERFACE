@@ -326,6 +326,54 @@ def _v6(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _v7(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 情绪（P15）：每一次变化一行。kind：event 发生了一件事 / time 随时间 / feeling 她自己说的 / user 用户在设置里让她回到平静。
+        -- cause：给人看（也给她看）的原因；*_before 是变化之前的数（第一行没有）；feeling、intensity、why 是她自己说的心情。
+        CREATE TABLE emotion_log (
+            id INTEGER PRIMARY KEY, at REAL NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('event','time','feeling','user')),
+            cause TEXT NOT NULL,
+            mood_before REAL, energy_before REAL, boredom_before REAL,
+            mood REAL NOT NULL, energy REAL NOT NULL, boredom REAL NOT NULL,
+            feeling TEXT, intensity INTEGER, why TEXT NOT NULL DEFAULT '',
+            event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
+        );
+        CREATE INDEX emotion_log_at ON emotion_log(at);
+    """)
+
+
+def _v8(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 九种情绪（借自 dsh-emotion-state）：变化前后各种情绪的数，JSON 对象 {"happy": 25.0, ...}。
+        -- 只存 ati.emotion.model.STORED 里的几种（无聊就是 boredom，疲惫是 100 − energy）。以前的行为空，按基线算。
+        ALTER TABLE emotion_log ADD COLUMN feelings_before TEXT;
+        ALTER TABLE emotion_log ADD COLUMN feelings TEXT;
+    """)
+
+
+def _v9(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 她想要的东西（P16）。status：open 还在等 / given 用户放进工作区了 / declined 用户说不给。
+        -- folder：工作区「收到的」里给这件东西建的文件夹（相对「收到的」）；answer：给了什么（文件名）或者不给的原因；
+        -- told：有了回音之后有没有告诉她（叫醒她那一轮交给她了就是 1）。
+        CREATE TABLE wishes (
+            id INTEGER PRIMARY KEY, at REAL NOT NULL,
+            item TEXT NOT NULL, why TEXT NOT NULL DEFAULT '',
+            folder TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','given','declined')),
+            answered_at REAL, answer TEXT NOT NULL DEFAULT '',
+            event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
+        );
+        -- 「收到的」文件夹里出现过的文件（相对「收到的」的路径）。程序没开着时放进来的，下次启动时也认得出是新的。
+        CREATE TABLE received_files (
+            id INTEGER PRIMARY KEY, at REAL NOT NULL,
+            path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL,
+            wish_id INTEGER REFERENCES wishes(id) ON DELETE SET NULL
+        );
+    """)
+
+
 #: 全部迁移，按版本从小到大。只能在末尾追加，不能修改已经发布的迁移。
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "第一版：事件、消息、动作、记忆、事项、状态", _v1),
@@ -334,6 +382,9 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "自我认识、证据、变更历史和人格体检", _v4),
     Migration(5, "上网记录", _v5),
     Migration(6, "自主学习：想了解的事、学习过程、读书笔记", _v6),
+    Migration(7, "情绪：心情、精力、无聊的每一次变化", _v7),
+    Migration(8, "情绪：九种情绪的每一次变化", _v8),
+    Migration(9, "她想要的东西和收到的文件", _v9),
 )
 
 

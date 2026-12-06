@@ -128,6 +128,9 @@ class WindowController(ABC):
     def set_always_on_top(self, enabled: bool) -> None:
         """开关窗口置顶。"""
 
+    def bring_to_front(self) -> None:
+        """把窗口放到其他窗口前面，但不抢键盘焦点（弹出来挡屏幕时用）。默认什么都不做。"""
+
     @abstractmethod
     def resize(self, width: int, height: int) -> None:
         """把内容区域调整为指定大小。"""

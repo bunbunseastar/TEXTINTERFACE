@@ -11,6 +11,9 @@
     当前事件          用户的文字、自主唤醒、程序启动、用户操作窗口……以及发生的时间
     身体状态          窗口当前的真实状态和允许范围
     开着的选项        她给的选项、可以点的图还开着、用户还没点时才有
+    你现在的状态      心情、精力、无聊和最近为什么变了（P15，开放了「感受自己的情绪」才有）；
+                      后面附上此刻状态下的倾向（P16，tendencies.md 里挑的几段）
+    你想要的东西      她要过、还在等的，和最近有了回音的（P16，开放了「向用户要东西」才有）
     自主活动现状      唤醒间隔、剩余次数、是否免打扰；定时醒来时，按用户偏好提示可用的窗口表达方式
     决策提示词        内置 decision.md（可覆盖），称呼换成人设里的
 
@@ -34,6 +37,7 @@ from ati.core.character import OPTIONAL_FILES, CharacterProfile
 from ati.core.conversation import Turn
 from ati.core.events import EVENT_DESCRIPTIONS, SCHEDULED_WAKE, USER_MESSAGE, WINDOW_RESIZED
 from ati.core.scheduler import format_duration, is_action_follow_up
+from ati.emotion.model import FEELING_NAMES
 from ati.core.protocol import decision_schema, describe_actions, strict_decision_schema
 from ati.llm.base import LLMMessage, LLMRequest
 from ati.settings.manager import AgentSection
@@ -52,7 +56,7 @@ PROTOCOL_TEXT = """\
 - 只有 type_text 和 append_text 里的文字会显示在窗口上。写在 JSON 之外的内容不会显示。
 - 每个 type_text 或 append_text 在窗口里从新的一行开始，是单独的一条消息；actions 里放几个，窗口里就出现几条。
 - 动作可能被调整（数值超出允许范围）、被拒绝（没有权限）或被取消（用户暂停）。实际结果会在下一次事件里告诉你。
-{wake_line}
+{wake_line}{feeling_line}
 目前可以使用的动作：
 {actions}"""
 
@@ -80,7 +84,14 @@ WAKE_LINE = (
     '- 可以附带 "next_wake_seconds"（数字，单位秒）：希望多久之后再次自主醒来。'
     "程序会把它限制在用户允许的范围内，不写时按默认间隔。用户发来消息时你随时会醒来，不受它影响。\n"
 )
+#: 动作协议里关于 feeling 的一行（只在开放了「感受自己的情绪」时出现）。心情词在组装时填入。
+FEELING_LINE = (
+    '- 可以附带 "feeling"：{{"mood": "心情", "intensity": 1 到 3, "why": "一句话，为什么"}}，说你现在是什么心情。'
+    "mood 只能从这些里选：{moods}。不说也可以；说了，程序会把它算进「你现在的状态」，但不会完全照搬。"
+    "程序只知道发生了什么（有人来找你、动作没成……），读不懂话里的意思：一句话让你心情变了，只有你用 feeling 说出来才算得进去。\n"
+)
 SCHEDULE_WAKE = "schedule_wake"
+FEEL_EMOTION = "feel_emotion"
 OBSERVE_BODY = "observe_body"
 
 NO_ACTIONS_TEXT = "（目前没有开放任何动作，只能返回空列表。）"
@@ -254,6 +265,8 @@ class ContextBuilder:
         carrier_facts: str = CARRIER_FACTS,
         environment_status: Callable[[], str] | None = None,
         interaction_status: Callable[[], str] | None = None,
+        emotion_status: Callable[[], str] | None = None,
+        wishes_status: Callable[[], str] | None = None,
     ) -> None:
         """autonomy_status：返回自主活动现状的说明（由调度器提供），附在每次事件后面。
         recall：根据当前事件和之前的对话，返回要附上的（标题, 内容）——想起来的资料、记忆等。"""
@@ -266,6 +279,10 @@ class ContextBuilder:
         self._environment_status = environment_status
         #: 「开着的选项」：她给的选项、可以点的图还开着、用户还没点时的说明
         self._interaction_status = interaction_status
+        #: 「你现在的状态」：心情、精力、无聊和最近为什么变了（P15；开放了「感受自己的情绪」才附上）
+        self._emotion_status = emotion_status
+        #: 「你想要的东西」（P16；开放了 want 才附上）
+        self._wishes_status = wishes_status
         self._registry = registry
         self._permissions = permissions
         self._config = config or AgentSection()
@@ -292,7 +309,12 @@ class ContextBuilder:
             max_actions=self._config.max_actions_per_decision,
             actions=describe_actions(self._registry, self.enabled_actions()) or NO_ACTIONS_TEXT,
             wake_line=WAKE_LINE if self._permissions.is_granted(SCHEDULE_WAKE) else "",
+            feeling_line=FEELING_LINE.format(moods="、".join(FEELING_NAMES)) if self.feelings_enabled() else "",
         )
+
+    def feelings_enabled(self) -> bool:
+        """有情绪可以感受（emotion_status 接上了），并且开放了「感受自己的情绪」。"""
+        return self._emotion_status is not None and self._permissions.is_granted(FEEL_EMOTION)
 
     def enabled_actions(self) -> list[str]:
         """当前真正可以使用的动作：已注册，并且被用户允许。"""
@@ -386,6 +408,11 @@ class ContextBuilder:
             surroundings = self._environment_status()
             if surroundings.strip():
                 pending.append(_section("周围", surroundings))
+        if self.feelings_enabled():
+            assert self._emotion_status is not None
+            status = self._emotion_status()
+            if status.strip():
+                pending.append(_section("你现在的状态", status))
         # 被动知道的窗口状态跟着能力走：没有开放「观察自己的窗口」，就不附上
         if self._permissions.is_enabled(OBSERVE_BODY):
             pending.append(
@@ -398,6 +425,10 @@ class ContextBuilder:
             waiting = self._interaction_status()
             if waiting.strip():
                 pending.append(_section("开着的选项", waiting))
+        if self._wishes_status is not None and self._permissions.is_enabled("want"):
+            wishes = self._wishes_status()
+            if wishes.strip():
+                pending.append(_section("你想要的东西", wishes))
         if self._autonomy_status is not None:
             pending.append(_section("自主活动", self._autonomy_status()))
         enabled = self.enabled_actions()
@@ -411,8 +442,8 @@ class ContextBuilder:
 
         return LLMRequest(
             messages=messages,
-            response_schema=decision_schema(enabled),
-            strict_schema=strict_decision_schema(self._registry, enabled),
+            response_schema=decision_schema(enabled, feeling=self.feelings_enabled()),
+            strict_schema=strict_decision_schema(self._registry, enabled, feeling=self.feelings_enabled()),
             schema_name="decision",
             trace={"event": current.event, "user_text": "\n".join(current.texts)},
         )

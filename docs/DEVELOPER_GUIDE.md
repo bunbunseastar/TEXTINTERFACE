@@ -122,6 +122,10 @@ P11 的独立验收脚本是 `tools/growth_eval.py`。只在同意实际 API 费
 | `src/ati/llm/` | 模型后端：mock、ollama、OpenAI 兼容接口、Claude 原生接口；`embeddings.py` 向量模型（OpenAI 兼容 `/embeddings`、Ollama `/api/embed`） |
 | `src/ati/web/` | P12 上网（只读）：`urls.py` 网址规则（不去本机和局域网、网站名单），`fetch.py` 只发 GET 打开网页（每次跳转重查、不带 Cookie、大小和时间上限），`extract.py` 取正文，`privacy.py` 个人信息检查，`search.py` 各家搜索服务，`service.py` 次数、上网记录和「网页摘录」（没有动作可用的模型调用），`actions.py` 两个动作 |
 | `src/ati/learning/` | P13 自主学习：`book.py` 想了解的事、每次学习、读书笔记（记忆库的三张表），`worker.py` 学一次的流程（每一步模型调用只返回 JSON，网页经过 `web/service.py` 的摘录）和每次决定时附上的「想了解的事」，`actions.py` 三个动作 |
+| `src/ati/emotion/` | P15 情绪：`model.py` 心情、精力、无聊的数和规则（思路借自 dsh-emotion，MIT），九种情绪、压力、组合（借自 dsh-emotion-state，MIT；只有计算），`service.py` 跟着发生的事和时间变、记进记忆库的 `emotion_log`（v7；v8 加各种情绪）、每次决定时附上的「你现在的状态」；决定里的 `feeling` 在 `core/protocol.py`，「她的情绪」页在 `dev/emotion_page.py` |
+| `src/ati/wishes/` | P16 她想要的东西：`service.py` 清单（记忆库 v9 的 `wishes`、`received_files`）、工作区「收到的」文件夹、发现新放进来的文件（文件夹通知 + 每分钟检查，大小两次一样才算放好）、`wish_answered` 事件和「你想要的东西」，`actions.py` 动作 `want`；页面在 `dev/wishes_page.py` |
+| `src/ati/actions/body_language.py` | P16 肢体表达：`pop_out`（`PopOutStage` 记着弹出来之前的样子、每小时的次数，到时间、暂停、退出时放回去，用户动了窗口就不放）、`wiggle`、`shout` |
+| `src/ati/emotion/tendencies.py` | P16 情绪倾向：`tendencies.md` 按「## 段名」分段，什么状态附哪一段 |
 | `src/ati/self_model/` | P11 自我认识：证据门槛、独立审查、批准和回滚、人格体检。与同一人设的记忆共用数据库，聊天动作无权写入 |
 | `src/ati/memory/` | 长期记忆：数据库（迁移、备份、恢复）、记忆库、整理、记忆动作、导出；`semantic.py` 按意思想起来（后台算向量、比相似度），`retrieval.py` 混合打分；P10：`dynamics.py` 记忆强度（遗忘曲线、巩固、模糊），`sleep.py` 每天睡一觉（日记、周记、章节、连线、大意），`reminders.py` 事项到了日子叫醒她 |
 | `src/ati/settings/` | 配置读取与校验、密钥、界面里保存的选择；现在用哪个人设、每个人设的记忆放哪（`personas.py`） |

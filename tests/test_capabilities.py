@@ -12,13 +12,16 @@ from ati.core.capabilities import (
     CAPABILITY_NAMES,
     FILENAME,
     LEVELS,
+    FEEL_EMOTION,
     SCHEDULE_WAKE,
     CapabilityManager,
     capabilities_up_to,
     describe_level,
     level_of,
 )
+from ati.actions.body_language import BODY_LANGUAGE_ACTIONS
 from ati.actions.interaction import INTERACTION_ACTIONS
+from ati.wishes.actions import WANT
 from ati.core.environment import ENVIRONMENT_ACTION_NAMES
 from ati.memory.actions import MEMORY_ACTION_NAMES
 from ati.settings import PermissionsConfig
@@ -29,10 +32,10 @@ from ati.web.actions import WEB_ACTION_NAMES
 def test_levels_cover_every_action_exactly_once():
     every_action = (
         set(ACTION_NAMES) | set(ENVIRONMENT_ACTION_NAMES) | set(MEMORY_ACTION_NAMES) | set(INTERACTION_ACTIONS)
-        | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES)
+        | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES) | set(BODY_LANGUAGE_ACTIONS) | {WANT}
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
-    assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE}
+    assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION}
     assert set(CAPABILITY_NAMES) == set(ALL_CAPABILITIES)
     assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6"]
 
@@ -41,7 +44,7 @@ def test_levels_follow_the_users_order():
     # 1.9.2 用户要求：她在设定上是真人，本来就会记事、会等，所以自主经验和等待放在 L1；上网和自主学习合成 L6「学习」
     assert capabilities_up_to("L0") == ("type_text", "append_text")
     assert set(capabilities_up_to("L1")) == {
-        "type_text", "append_text", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE
+        "type_text", "append_text", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION
     }
     assert "set_font_size" in capabilities_up_to("L2") and "set_font_size" not in capabilities_up_to("L1")
     assert "move_window" in capabilities_up_to("L3") and "move_window" not in capabilities_up_to("L2")
@@ -50,8 +53,11 @@ def test_levels_follow_the_users_order():
     assert capabilities_up_to("L6") == ALL_CAPABILITIES
     assert set(capabilities_up_to("L5")) == set(ALL_CAPABILITIES) - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
     assert set(capabilities_up_to("L4")) == (
-        set(ALL_CAPABILITIES) - set(INTERACTION_ACTIONS) - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
+        set(ALL_CAPABILITIES) - set(INTERACTION_ACTIONS) - {WANT} - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
     )
+    # P16：喊一句在 L2，抖一下和弹出来在 L3，向用户要东西在 L5
+    assert level_of("shout") == "L2" and level_of("wiggle") == "L3" and level_of("pop_out") == "L3"
+    assert level_of(WANT) == "L5"
     assert level_of("get_time") == "L4" and level_of(SCHEDULE_WAKE) == "L1" and level_of("wait") == "L1"
     assert level_of("web_read") == level_of("start_learning") == "L6" and level_of("nope") is None
     with pytest.raises(ValueError):
@@ -87,10 +93,10 @@ def test_grant_and_revoke_are_saved_and_signalled(tmp_path, qapp):
 
     assert manager.set_granted("move_window", True) is True
     assert manager.set_granted("move_window", True) is False  # 没有变化
-    assert manager.set_level("L1") is True  # 开放 L1 的五项，收回 move_window
+    assert manager.set_level("L1") is True  # 开放 L1 的六项，收回 move_window
     assert seen == [
         (("move_window",), ()),
-        (("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE), ("move_window",)),
+        (("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION), ("move_window",)),
     ]
     assert manager.level == "L1"
     with pytest.raises(ValueError):

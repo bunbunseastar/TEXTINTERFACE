@@ -34,6 +34,10 @@ web_read = true         # 打开网页读（只读；不能去本机和局域网
 add_learning_goal = true   # 记下想了解的事
 start_learning = true      # 在后台学一件想了解的事（还要在「能力」页开放「学习」）
 drop_learning_goal = true  # 不学某件事了
+pop_out = true          # 弹到最前面挡住屏幕（放大到屏幕中间或铺满），过一会儿自己回去
+wiggle = true           # 窗口抖一下、跳一下
+shout = true            # 突然用很大的字喊一句
+want = true             # 向你要一样东西（记进「她想要的」清单，你放进工作区才算给了）
 
 [limits]
 # 窗口内容区域的最大尺寸（像素）。实际还会受屏幕可用区域限制，窗口不会超出屏幕。
@@ -72,3 +76,11 @@ max_choice_length = 20
 
 # 她画的小图最多几格宽、几格高（4–64）
 max_picture_size = 64
+
+# 她突然用很大的字喊一句（shout）时，字最大多少 pt（24–400）
+max_shout_font_size = 160
+
+# 她弹出来挡屏幕（pop_out）：每小时最多几次（0 = 不让她这样做；0–30），一次最多挡几秒（3–120）。
+# 免打扰、暂停的时候不会弹出来。你拖动、缩放、最小化窗口时，她马上停下，窗口留在你放的地方。
+max_pop_outs_per_hour = 3
+max_pop_out_seconds = 30

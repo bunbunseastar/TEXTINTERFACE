@@ -232,7 +232,9 @@ def test_events_for_unlock_and_revoke_are_published(make_app, tmp_path):
     app.capabilities.set_level("L2")
     app.capabilities.set_level("L1")
     assert [event.type for event in published] == [CAPABILITY_UNLOCKED, CAPABILITY_REVOKED]
-    assert len(published[0].details) == len(capabilities_up_to("L2")) - len(capabilities_up_to("L1"))
+    added = set(capabilities_up_to("L2")) - set(capabilities_up_to("L1"))
+    # permissions.toml 里没有允许的（这里的测试配置只允许 Phase 2 的动作，没有 shout）不写进去
+    assert len(published[0].details) == len([name for name in added if app.permissions.is_configured(name)])
 
 
 def test_looking_at_the_time_brings_the_result_soon(make_app, tmp_path, wait_until, monkeypatch):

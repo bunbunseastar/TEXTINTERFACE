@@ -35,7 +35,7 @@ from ati.body.picture import (
 from ati.body.terminal.display import parse_choice_href
 from ati.body.terminal.interaction import PICTURE_ECHO
 from ati.core.agent import CHOICE_MESSAGE, PAUSED_CHOICE_NOTICE
-from ati.core.capabilities import ALL_CAPABILITIES, SCHEDULE_WAKE, capabilities_up_to
+from ati.core.capabilities import ALL_CAPABILITIES, NON_ACTION_CAPABILITIES, capabilities_up_to
 from ati.settings import PermissionsConfig
 from ati.settings.permissions_file import add_action_lines, allow_actions, missing_actions
 from test_app_smoke import ALLOW_ALL, display_text, make_settings, send, settled
@@ -321,7 +321,7 @@ def test_clicking_while_paused_does_nothing_and_keeps_the_choices(make_app, tmp_
 
 
 def test_interaction_is_level_five(make_app, tmp_path):
-    assert set(capabilities_up_to("L5")) - set(capabilities_up_to("L4")) == set(INTERACTION_ACTIONS)
+    assert set(capabilities_up_to("L5")) - set(capabilities_up_to("L4")) == set(INTERACTION_ACTIONS) | {"want"}
 
 
 # ---- permissions.toml：允许新动作 ----
@@ -358,7 +358,7 @@ def test_allow_actions_backs_up_and_only_adds_what_is_missing(tmp_path):
 
 def test_capability_page_allows_new_actions_after_asking(make_app, tmp_path):
     (tmp_path / "config").mkdir()
-    before = {name: True for name in ALL_CAPABILITIES if name not in INTERACTION_ACTIONS and name != SCHEDULE_WAKE}
+    before = {name: True for name in ALL_CAPABILITIES if name not in INTERACTION_ACTIONS and name not in NON_ACTION_CAPABILITIES}
     old_file = "[actions]\n" + "".join(f"{name} = true\n" for name in before) + "\n[limits]\nmax_wait_seconds = 60\n"
     (tmp_path / "config" / "permissions.toml").write_text(old_file, encoding="utf-8")
     app = make_app(make_settings(tmp_path, permissions=PermissionsConfig(actions=before)))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "augustine-text-interface"
-version = "1.9.2"
+version = "1.11.0"
 description = "Augustine — Text Interface (ATI): 具有持续记忆、自主活动和窗口控制能力的桌面 AI 角色程序"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -517,6 +517,11 @@ class LimitsSection(_Section):
     max_choice_length: int = Field(default=20, ge=1, le=40)
     #: 她画的小图最多几格宽、几格高
     max_picture_size: int = Field(default=64, ge=4, le=64)
+    #: 她突然用很大的字喊一句（shout）时，字最大多少 pt
+    max_shout_font_size: int = Field(default=160, ge=24, le=400)
+    #: 她弹出来挡屏幕（pop_out）：每小时最多几次（0 = 不让她这样做），一次最多挡几秒
+    max_pop_outs_per_hour: int = Field(default=3, ge=0, le=30)
+    max_pop_out_seconds: float = Field(default=30.0, ge=3.0, le=120.0)
 
     @model_validator(mode="after")
     def _font_range_is_ordered(self) -> "LimitsSection":

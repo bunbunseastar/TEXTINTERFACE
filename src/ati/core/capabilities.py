@@ -11,7 +11,8 @@
 
 能力有两种：
 - 动作：名称就是动作名称（type_text、get_time……）；
-- 不是动作的能力：schedule_wake（自己决定下次什么时候醒来，即决定里的 next_wake_seconds）。
+- 不是动作的能力：schedule_wake（自己决定下次什么时候醒来，即决定里的 next_wake_seconds）、
+  feel_emotion（感受自己的情绪：每次做决定时看得到「你现在的状态」，决定里可以带 feeling，P15）。
 
 开放和收回保存在 <数据目录>/capabilities.json。这个文件属于用户的数据；
 角色不能通过任何动作改变它。
@@ -37,6 +38,9 @@ MAX_HISTORY = 100
 
 #: 不是动作的能力
 SCHEDULE_WAKE = "schedule_wake"
+FEEL_EMOTION = "feel_emotion"
+#: 不是动作的能力
+NON_ACTION_CAPABILITIES = (SCHEDULE_WAKE, FEEL_EMOTION)
 
 
 @dataclass(frozen=True)
@@ -52,16 +56,23 @@ class Level:
 #: 上网和自主学习合成一级「学习」。
 LEVELS: tuple[Level, ...] = (
     Level("L0", "文字通信", "只能打字、读取用户输入", ("type_text", "append_text")),
-    Level("L1", "自主经验", "等待；保存经验、回顾经历、安排活动", ("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE)),
-    Level("L2", "文字表达", "开始利用文字大小、颜色、换行表达自己", ("set_font_size", "set_text_color", "clear_text")),
+    Level(
+        "L1",
+        "自主经验",
+        "等待；保存经验、回顾经历、安排活动；感受自己的情绪",
+        ("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION),
+    ),
+    Level("L2", "文字表达", "开始利用文字大小、颜色、换行表达自己；突然用很大的字喊一句", ("set_font_size", "set_text_color", "clear_text", "shout")),
     Level(
         "L3",
         "窗口身体",
-        "开始探索移动、缩放和透明度",
-        ("resize_window", "move_window", "set_opacity", "minimize", "restore", "show_window", "hide_window"),
+        "开始探索移动、缩放和透明度；抖一下、跳一下，弹出来挡住屏幕",
+        ("resize_window", "move_window", "set_opacity", "minimize", "restore", "show_window", "hide_window",
+         "wiggle", "pop_out"),
     ),
     Level("L4", "环境感知", "了解时间、用户是否空闲及自身状态", ("observe_body", "get_time", "get_idle_state")),
-    Level("L5", "互动", "给用户出选项、画可以点的小图，等用户来点", ("offer_choices", "draw_picture", "withdraw_choices")),
+    Level("L5", "互动", "给用户出选项、画可以点的小图，等用户来点；向用户要东西",
+          ("offer_choices", "draw_picture", "withdraw_choices", "want")),
     Level(
         "L6",
         "学习",
@@ -80,6 +91,7 @@ CAPABILITY_NAMES: dict[str, str] = {
     "set_font_size": "改字号",
     "set_text_color": "改文字颜色",
     "clear_text": "清空窗口里的字",
+    "shout": "用很大的字喊一句",
     "resize_window": "调整窗口大小",
     "move_window": "移动窗口",
     "set_opacity": "改窗口透明度",
@@ -87,6 +99,8 @@ CAPABILITY_NAMES: dict[str, str] = {
     "restore": "从最小化恢复",
     "show_window": "显示窗口",
     "hide_window": "隐藏窗口",
+    "wiggle": "抖一下、跳一下",
+    "pop_out": "弹出来挡住屏幕",
     "observe_body": "观察自己的窗口",
     "get_time": "看时间",
     "get_idle_state": "知道电脑前有没有人",
@@ -94,8 +108,10 @@ CAPABILITY_NAMES: dict[str, str] = {
     "recall": "回想",
     "finish_task": "了结待办",
     SCHEDULE_WAKE: "安排下次醒来的时间",
+    FEEL_EMOTION: "感受自己的情绪",
     "offer_choices": "给选项让用户点",
     "draw_picture": "画小图",
+    "want": "向用户要东西",
     "withdraw_choices": "收回选项",
     "web_search": "上网搜索",
     "web_read": "读网页",

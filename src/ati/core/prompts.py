@@ -2,7 +2,8 @@
 
 内置提示词（随程序更新，`src/ati/builtin_prompts/`）：不管是什么角色都通用的部分——
 像真人那样说话、这个窗口是什么、怎么行动、输出格式（system.md），每次事件旁边的决策提示词（decision.md），
-以及记忆整理（memory_extraction.md）、经验总结（reflection.md）和每天睡一觉时写日记（diary.md）。
+以及记忆整理（memory_extraction.md）、经验总结（reflection.md）、每天睡一觉时写日记（diary.md）
+和情绪倾向（tendencies.md，P16）。
 
 用户可以覆盖任何一份：在数据文件夹的 prompts/ 里放一个同名文件，就用用户的版本；删掉它就回到内置的。
 程序更新时只更新内置的，不碰用户的覆盖。
@@ -33,7 +34,9 @@ MEMORY_EXTRACTION = "memory_extraction.md"
 REFLECTION = "reflection.md"
 #: 每天睡一觉时写日记、周记、章节
 DIARY = "diary.md"
-BUILTIN_NAMES = (SYSTEM, DECISION, MEMORY_EXTRACTION, REFLECTION, DIARY)
+#: 情绪倾向（P16）：按「## 段名」分段，程序按她此刻的状态挑几段附在「你现在的状态」后面
+TENDENCIES = "tendencies.md"
+BUILTIN_NAMES = (SYSTEM, DECISION, MEMORY_EXTRACTION, REFLECTION, DIARY, TENDENCIES)
 
 #: 旧格式：整份系统提示词（人设和规则写在一起）
 LEGACY_SYSTEM = "agent_system.md"

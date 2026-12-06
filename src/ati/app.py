@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ati import __version__
 from ati.actions import ActionExecutor, PermissionManager, build_default_registry
+from ati.actions.body_language import PopOutStage, register_body_language_actions
 from ati.actions.interaction import register_interaction_actions
 from ati.body.terminal import TerminalBody, TrayController, make_app_icon
 from ati.core.agent import (  # noqa: F401 - 程序提示统一从这里导出
@@ -43,7 +44,19 @@ from ati.core.agent import (  # noqa: F401 - 程序提示统一从这里导出
 from ati.core.activity_log import ActivityLog
 from ati.core import prompts as prompt_files
 from ati.core.character import CharacterError, CharacterLoader, CharacterProfile
-from ati.core.prompts import DECISION, DIARY, MEMORY_EXTRACTION, REFLECTION as REFLECTION_PROMPT, SYSTEM, Naming, PromptError
+from ati.core.prompts import (
+    DECISION,
+    DIARY,
+    MEMORY_EXTRACTION,
+    REFLECTION as REFLECTION_PROMPT,
+    SYSTEM,
+    TENDENCIES,
+    Naming,
+    PromptError,
+)
+from ati.emotion.tendencies import parse as parse_tendencies
+from ati.wishes.actions import WANT, register_wish_actions
+from ati.wishes.service import WishService
 from ati.core.context import CARRIER_FACTS, CARRIER_FACTS_WITH_MEMORY, ContextBuilder, describe_open_interaction
 from ati.core.lore import Lore, parse_lore, render_recalled
 from ati.core.recall import Recollection
@@ -58,16 +71,21 @@ from ati.core.events import (
     APP_STARTED,
     CAPABILITY_REVOKED,
     CAPABILITY_UNLOCKED,
+    EVENT_DESCRIPTIONS,
+    WINDOW_CLICKED,
+    WINDOW_RESTORED,
+    WINDOW_SHAKEN,
     Event,
     EventBus,
 )
+from ati.emotion.service import EmotionService
 from ati.core.model_runner import ModelRunner
 from ati.core.scheduler import Scheduler
 from ati.llm import LLMProviderError, create_provider
 from ati.llm.embeddings import create_embedding_client
 from ati.llm.mock_provider import MOCK_TAG, MockProvider
 from ati.memory.actions import FOLLOW_UP_ACTIONS, register_memory_actions, remember_naming
-from ati.core.capabilities import ALL_CAPABILITIES, CAPABILITY_NAMES, SCHEDULE_WAKE, CapabilityManager
+from ati.core.capabilities import ALL_CAPABILITIES, CAPABILITY_NAMES, FEEL_EMOTION, SCHEDULE_WAKE, CapabilityManager
 from ati.core.capability_notes import describe_revoked, describe_unlocked
 from ati.core.environment import (
     ENVIRONMENT_ACTION_NAMES,
@@ -114,6 +132,8 @@ SLEEP_AFTER_START_MS = 2 * 60 * 1000
 #: 旧格式的整份系统提示词（数据文件夹里有它时照旧使用，见 ati.core.prompts）
 SYSTEM_PROMPT_FILE = prompt_files.LEGACY_SYSTEM
 DECISION_PROMPT_FILE = DECISION
+#: 工作区（P16 起）：数据文件夹里的 workspace\<人设>，「收到的」在它里面
+WORKSPACE_DIR = "workspace"
 MEMORY_PROMPT_FILE = MEMORY_EXTRACTION
 REFLECTION_PROMPT_FILE = REFLECTION_PROMPT
 
@@ -260,6 +280,11 @@ class AtiApplication(QObject):
 
         # 动作系统：角色的一切行为都从这里经过
         self.registry = build_default_registry()
+        # 肢体表达（P16）：弹出来挡屏幕、抖一下、喊一句。免打扰时不弹出来（调度器在下面建，用的时候才问它）
+        self.pop_out_stage = PopOutStage(
+            self.body, do_not_disturb=lambda: self.scheduler.status().dnd_until is not None, parent=self
+        )
+        register_body_language_actions(self.registry, self.pop_out_stage)
         # 长期记忆：数据库打不开时，这一次不用记忆，程序照常运行
         self.memory_db: MemoryDatabase | None = None
         self.memory_store: MemoryStore | None = None
@@ -273,6 +298,12 @@ class AtiApplication(QObject):
         #: 自主学习（P13）：要能上网才有
         self.learning: LearningWorker | None = None
         self.learning_book: LearningBook | None = None
+        #: 情绪（P15）：心情、精力、无聊，记在记忆库里，所以要开着长期记忆
+        self.emotion: EmotionService | None = None
+        self.emotion_page = None
+        #: 她想要的东西（P16）：清单记在记忆库里，所以要开着长期记忆
+        self.wishes: WishService | None = None
+        self.wishes_page = None
         self.learning_store: LearningStore | None = None
         self.learning_settings = settings.app.learning
         self.consolidator: MemoryConsolidator | None = None
@@ -338,6 +369,20 @@ class AtiApplication(QObject):
                 publish=lambda event: self.events.publish(event),
                 available=lambda: "用户暂停了她" if self.body.is_paused else None,
                 parent=self,
+            )
+            self.emotion = EmotionService(self.memory_store, parent=self)
+            self.emotion.tendencies = self._read_tendencies(self.character)
+            self.wishes = WishService(
+                # 每个人设一个工作区（记忆库也是每个人设一份，收到过哪些文件记在记忆库里）
+                self.memory_store, settings.root / WORKSPACE_DIR / self.character_id,
+                publish=lambda event: self.events.publish(event), parent=self,
+            )
+            register_wish_actions(
+                self.registry, self.wishes,
+                current_event=lambda: (
+                    memory_service.event_for(self.agent.current_turn)
+                    if self.agent.current_turn is not None else None
+                ),
             )
             register_learning_actions(
                 self.registry, self.learning_book, self.learning,
@@ -445,6 +490,8 @@ class AtiApplication(QObject):
             interaction_status=lambda: describe_open_interaction(
                 self.body.interaction.current if self.body.interaction is not None else None
             ),
+            emotion_status=self.emotion.describe_for_model if self.emotion is not None else None,
+            wishes_status=self.wishes.describe_for_model if self.wishes is not None else None,
         )
         self.agent = Agent(
             self.body,
@@ -504,6 +551,8 @@ class AtiApplication(QObject):
             self.reminders = TaskReminders(
                 self.memory_store, self.events.publish, enabled=lambda: self.memory_settings.enabled, parent=self
             )
+        if self.emotion is not None:
+            self._connect_emotion()
         if self.semantic is not None:
             # 新记下的记忆：过一会儿算向量
             self.agent.turn_finished.connect(lambda _turn: self.semantic.schedule_sync())
@@ -634,6 +683,8 @@ class AtiApplication(QObject):
             # 恢复之后（或失败之后）都重新开始一次运行记录
             store.start_session(self.provider_name)
             self.memory.forget_pending_events()
+            if self.emotion is not None:
+                self.emotion.reload()
             if self.semantic is not None:
                 self.semantic.reload()
         return f"已经从 {Path(backup).name} 恢复。恢复之前的记忆备份为 {safety.name}。"
@@ -736,7 +787,51 @@ class AtiApplication(QObject):
         log.info("上网设置已保存（搜索服务：%s）", section.search_service or "没有选")
         return None
 
+    def _connect_emotion(self) -> None:
+        """情绪跟着发生的事变（P15）。用户的消息和点击在她做决定之前就算进去。"""
+        emotion = self.emotion
+        assert emotion is not None and self.memory is not None
+        memory = self.memory
+        self.agent.user_input.connect(emotion.on_user_message)
+        # 在 memory.record_turn 之后：这一轮已经登记，情绪的变化能连到那一次事件
+        self.agent.turn_finished.connect(
+            lambda turn: emotion.on_turn(
+                turn, feelings=self.context_builder.feelings_enabled(), event_id=memory.event_for(turn)
+            )
+        )
+        if self.learning is not None and self.learning_book is not None:
+            book = self.learning_book
+
+            def learned(session_id: int, _text: str) -> None:
+                session = book.get_session(session_id)
+                if session is not None and session["status"] in ("done", "failed"):
+                    emotion.on_learning(session["status"] == "done", session["question"])
+
+            self.learning.finished.connect(learned)
+        if self.wishes is not None:
+            wishes = self.wishes
+
+            def answered(wish_id: int, kind: str) -> None:
+                wish = wishes.get(wish_id)
+                if wish is not None:
+                    emotion.on_wish(kind == "given", wish["item"])
+
+            wishes.answered.connect(answered)
+
+    def _read_tendencies(self, character: CharacterProfile) -> dict[str, str]:
+        """情绪倾向（P16）：用户覆盖了就用用户的。读不了就不附，不影响别的。"""
+        try:
+            text = prompt_files.load(self.settings.prompts_dir, TENDENCIES, naming_for(self.settings, character))
+        except PromptError as exc:
+            log.error("情绪倾向读不了，这次不附：%s", exc)
+            return {}
+        return parse_tendencies(text)
+
     def _close_memory(self) -> None:
+        if self.wishes is not None:
+            self.wishes.close()
+        if self.emotion is not None:
+            self.emotion.close()
         if self.learning is not None:
             self.learning.close()
         if self.web is not None:
@@ -810,12 +905,16 @@ class AtiApplication(QObject):
     @Slot(str, object)
     def _on_user_window_event(self, kind: str, details: object) -> None:
         log.info("用户操作了窗口：%s %s", kind, " ".join(details or ()))
+        if self.emotion is not None and kind in (WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_RESTORED):
+            self.emotion.on_user_window(EVENT_DESCRIPTIONS.get(kind, kind).rstrip("。"))
         self.events.publish(Event(kind, tuple(details or ())))
 
     def capability_available(self, name: str) -> bool:
         """这项能力在 permissions.toml 的上限之内、这次运行里真的有（开放了就能用）。"""
         if name == SCHEDULE_WAKE:
             return True
+        if name == FEEL_EMOTION:
+            return self.emotion is not None
         return name in self.registry and self.permissions.is_configured(name)
 
     def actions_missing_from_permissions(self) -> list[str]:
@@ -870,13 +969,14 @@ class AtiApplication(QObject):
                 registry=self.registry,
                 permissions=self.permissions,
                 autonomy=lambda: self.scheduler.settings,
+                has_emotion=self.emotion is not None,
             )
             if lines:
                 self.events.publish(Event(CAPABILITY_UNLOCKED, tuple(lines)))
             else:
                 log.info("开放的能力在 permissions.toml 里没有允许，她仍然用不了，不告诉她")
         if removed:
-            lines = describe_revoked(removed, permissions=self.permissions)
+            lines = describe_revoked(removed, permissions=self.permissions, has_emotion=self.emotion is not None)
             if lines:
                 self.events.publish(Event(CAPABILITY_REVOKED, tuple(lines)))
 
@@ -1084,6 +1184,16 @@ class AtiApplication(QObject):
                 save=self.save_learning_settings,
             )
             window.add_page("她在学什么", self.learning_page)
+        if self.emotion is not None:
+            from ati.dev.emotion_page import EmotionPage
+
+            self.emotion_page = EmotionPage(self.emotion, granted=lambda: self.capabilities.is_granted(FEEL_EMOTION))
+            window.add_page("她的情绪", self.emotion_page)
+        if self.wishes is not None:
+            from ati.dev.wishes_page import WishesPage
+
+            self.wishes_page = WishesPage(self.wishes)
+            window.add_page("她想要的", self.wishes_page)
         self.capability_page = CapabilityPage(
             self.capabilities,
             available=self.capability_available,
@@ -1181,6 +1291,9 @@ class AtiApplication(QObject):
                        generated=lambda: self.context_builder.carrier_facts),
             file_part("资料库", character_dir / LORE_FILE, "不全文发送：每次按话题挑出相关的几条，放在「你想起来的事」里。"),
             builtin_part("决策提示词", DECISION, "每次请求的最后：收到事件之后怎么想、怎么决定。"),
+            builtin_part("情绪倾向", TENDENCIES,
+                         "按「## 段名」分段：「平时」一直附上，其余（无聊、开心……）只在她真的是那种状态时附在「你现在的状态」后面。"
+                         "写的是倾向，做不做由她决定。要开放「感受自己的情绪」才附。"),
             builtin_part("记忆整理", MEMORY_EXTRACTION, "空闲时整理长期记忆，单独发送（后面由程序附上输出格式）。"),
             builtin_part("经验总结", REFLECTION_PROMPT, "空闲时总结经验，单独发送（后面由程序附上输出格式）。"),
             builtin_part("写日记", DIARY, "每天睡一觉时写日记、周记、章节，单独发送：前面是核心人格，后面由程序附上输出格式。"),
@@ -1214,6 +1327,8 @@ class AtiApplication(QObject):
         self.recollection.lore = Lore(parse_lore(character.lore))
         if self.semantic is not None:
             self.semantic.set_lore(self.recollection.lore.entries)
+        if self.emotion is not None:
+            self.emotion.tendencies = self._read_tendencies(character)
         log.info("提示词和角色资料已重新读取（资料库 %d 条）", len(self.recollection.lore))
         return None
 
@@ -1355,6 +1470,9 @@ class AtiApplication(QObject):
         if self.sleep is not None:
             # 该睡了（例如昨晚程序没开着）：等她先和用户打过招呼，空闲了再睡
             self.sleep.schedule_check(SLEEP_AFTER_START_MS)
+        if self.wishes is not None:
+            # 程序没开着时放进「收到的」的文件：两秒后再看一次大小，放好了就告诉她
+            self.wishes.scan()
 
     @Slot()
     def _on_window_closed(self) -> None:
@@ -1382,6 +1500,8 @@ class AtiApplication(QObject):
         self.executor.shutdown()
         self.body.cancel_output()
         self.runner.shutdown()
+        # 弹出来挡着屏幕时退出：先放回原来的大小和位置，下次打开不会是那么大
+        self.pop_out_stage.go_back_now()
         self._close_memory()
         if self.model_page is not None:
             self.model_page.shutdown()

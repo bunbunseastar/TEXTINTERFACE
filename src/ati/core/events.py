@@ -41,6 +41,8 @@ USER_RETURNED = "user_returned"
 TASK_DUE = "task_due"
 #: 她在后台学完了一件事（P13，自主学习），或者没学成
 LEARNING_FINISHED = "learning_finished"
+#: 她想要的东西有了回音（P16）：用户放进了工作区，或者说不给；也包括「收到的」文件夹里多了别的文件
+WISH_ANSWERED = "wish_answered"
 #: 用户给角色开放了新的能力
 CAPABILITY_UNLOCKED = "capability_unlocked"
 #: 用户收回了角色的能力
@@ -62,6 +64,7 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     USER_RETURNED: "电脑前好像有人回来了。",
     TASK_DUE: "到了你记着的某件事的日子。说不说、什么时候说、说什么，由你决定。",
     LEARNING_FINISHED: "你在后台的一次学习结束了。学到的东西已经记进长期记忆；要不要说、什么时候说，由你决定。",
+    WISH_ANSWERED: "你想要的东西有了回音。",
     CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
     APP_SHUTDOWN: "程序准备退出。",
@@ -70,7 +73,9 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
 #: 由用户操作窗口引起的事件
 WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WINDOW_MOVED, WINDOW_SHAKEN, WINDOW_CLICKED})
 #: 周围发生的、要告诉角色的事：等一会儿合并成一次唤醒；赶上用户消息时一并告诉她
-OBSERVED_EVENTS = WINDOW_EVENTS | {USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED}
+OBSERVED_EVENTS = WINDOW_EVENTS | {
+    USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED,
+}
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
 QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED})
 #: 只记录、不唤醒角色的事件
@@ -80,6 +85,7 @@ WAKE_PRIORITY = (
     APP_STARTED,
     TASK_DUE,
     LEARNING_FINISHED,
+    WISH_ANSWERED,
     CAPABILITY_UNLOCKED,
     WINDOW_RESTORED,
     WINDOW_MINIMIZED,

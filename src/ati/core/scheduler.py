@@ -39,6 +39,7 @@ from ati.core.events import (
     CAPABILITY_UNLOCKED,
     TASK_DUE,
     LEARNING_FINISHED,
+    WISH_ANSWERED,
     Event,
     EventBus,
 )
@@ -474,6 +475,8 @@ class Scheduler(QObject):
             self._next_reason = "到了你记着的某件事的日子。"
         elif LEARNING_FINISHED in types:
             self._next_reason = "你在后台的一次学习结束了。"
+        elif WISH_ANSWERED in types:
+            self._next_reason = "你想要的东西有了回音。"
         elif CAPABILITY_UNLOCKED in types:
             self._next_reason = "用户给你开放了新的能力。"
         elif USER_RETURNED in types and not types & WINDOW_EVENTS:
