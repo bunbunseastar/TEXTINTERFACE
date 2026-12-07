@@ -94,11 +94,12 @@ class TrayController(QObject):
     def show(self) -> None:
         self.tray.show()
 
-    def add_action(self, text: str, callback) -> None:
-        """在「重启」「退出」上方（分隔线上面）增加一个菜单项。"""
+    def add_action(self, text: str, callback) -> QAction:
+        """在「重启」「退出」上方（分隔线上面）增加一个菜单项，并返回它。"""
         action = QAction(text, self.menu)
         action.triggered.connect(lambda _checked=False: callback())
         self.menu.insertAction(self._extra_separator, action)
+        return action
 
     def add_menu(self, title: str) -> QMenu:
         """在「重启」「退出」上方（分隔线上面）增加一个子菜单并返回它。"""

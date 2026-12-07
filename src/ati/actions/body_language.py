@@ -33,7 +33,7 @@ from pydantic import Field, StringConstraints, field_validator
 from PySide6.QtCore import QObject, QTimer
 
 from ati.actions.executor import ActionContext, ActionDenied, ActionRejected, Completion
-from ati.actions.handlers import clamp, clamp_position, usable_area
+from ati.actions.handlers import clamp, clamp_position, streak_of, usable_area  # noqa: F401 - streak_of 从这里也能拿到
 from ati.actions.registry import ActionRegistry, ActionSpec
 from ati.actions.schemas import (
     CODE_CANCELLED_BY_USER,
@@ -176,17 +176,6 @@ PIN_WINDOW_DESCRIPTION = (
     "把自己的窗口置顶（on 为 true，一直留在其他窗口上面）或取消置顶（on 为 false）。不抢键盘焦点。"
     "用户在右键菜单或托盘里亲手改了置顶之后，要过一段时间你才能改回去；每小时能改的次数有限。"
 )
-
-
-def streak_of(reversals: list[float], now: float, window: float) -> int:
-    """用户连着把她改的置顶改回去了几次：从最近一次往前数，相邻两次（和最近一次到现在）都不超过 window 秒。"""
-    count, later = 0, now
-    for at in reversed(reversals):
-        if later - at > window:
-            break
-        count += 1
-        later = at
-    return count
 
 
 class PinCounter:

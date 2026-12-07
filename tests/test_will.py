@@ -482,7 +482,10 @@ def test_user_can_override_the_tendencies(make_app, tmp_path):
     settings = dataclasses.replace(settings, app=settings.app.model_copy(update={"paths": settings.app.paths.model_copy(
         update={"prompts_dir": str(prompts)})}))
     app = make_app(settings)
-    assert app.emotion.tendencies == {"平时": "[测试] 用户自己写的"}
+    # 1.15.0：用户写了的段照用户的；没写的段（例如后来新加的「被冷落」）用内置的补上
+    assert app.emotion.tendencies["平时"] == "[测试] 用户自己写的"
+    assert set(app.emotion.tendencies) == set(tendencies.CONDITIONS)
+    assert "{user_name}" not in app.emotion.tendencies["被冷落"]
     assert any(part.title == "情绪倾向" for part in app.prompt_parts())
 
 

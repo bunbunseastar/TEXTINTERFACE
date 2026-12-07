@@ -35,6 +35,10 @@ LOG_FILE = HOME / "data" / "logs" / "ati.log"
 
 #: 启动后观察这么久，确认程序没有立刻出错退出
 STARTUP_WATCH_SECONDS = 2.0
+#: 程序光是加载就要两秒多（1.15.0 时量的），出错退出可能正好晚于上面那两秒、启动器就以为成功了。
+#: 所以过了两秒还要等到日志里出现「启动」那一行（配置读好了、真的跑起来了），最多等这么久
+STARTUP_MAX_SECONDS = 8.0
+STARTED_MARK = "启动，数据文件夹"
 
 
 def say(text: str = "") -> None:
@@ -135,6 +139,16 @@ def read_new_log_lines(offset: int, limit: int = 12) -> list[str]:
     return text.splitlines()[-limit:]
 
 
+def has_started(offset: int) -> bool:
+    """这次启动之后，日志里有没有出现「启动」那一行。读不了日志时当作还没有。"""
+    try:
+        with LOG_FILE.open("rb") as handle:
+            handle.seek(offset)
+            return STARTED_MARK in handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return False
+
+
 def start(extra_args: list[str]) -> int:
     if not ensure_environment():
         pause()
@@ -152,8 +166,11 @@ def start(extra_args: list[str]) -> int:
         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
     )
 
-    deadline = time.monotonic() + STARTUP_WATCH_SECONDS
-    while time.monotonic() < deadline and process.poll() is None:
+    begun = time.monotonic()
+    while process.poll() is None:
+        waited = time.monotonic() - begun
+        if waited >= STARTUP_MAX_SECONDS or (waited >= STARTUP_WATCH_SECONDS and has_started(log_offset)):
+            break
         time.sleep(0.1)
 
     code = process.poll()

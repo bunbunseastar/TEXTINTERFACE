@@ -1,5 +1,74 @@
 # 版本变更记录 / Changelog
 
+## [1.19.0] · 附加包 / Add-ons
+
+- 新增「附加包」：想要才装的功能放在主程序外面。下载附加包的压缩包，整个解压出来，双击里面的「安装.cmd」，再把程序退出重开就装上了；双击「卸载.cmd」就卸了（不需要 Python）。也可以自己把附加包的文件夹放进数据文件夹的 `addons` 里（或者程序文件夹的 `addons`），删掉那个文件夹就是卸。见使用说明的「附加包」。
+- 想把自己写的附加包给别人用：`python tools/pack_addon.py <附加包文件夹> <放压缩包的文件夹>`，打出来的压缩包里带着双击安装、卸载的脚本。
+- 附加包是代码，和程序本身有一样的权限：只装你信得过的。程序不会自己下载、安装附加包，她也没有任何动作能装。装不上的不拖累主程序（她的窗口里出一行灰色的提示，原因在日志里）；启动时加 `--no-addons` 这一次不带附加包。
+- 附加包能做的：每次请求里多给她看一段、先看一眼你发的消息、登记一种要她知道的事件（和窗口事件一样等一会儿合并成一次唤醒；暂停、免打扰、她睡着时不为它调用模型）、托盘菜单里多一项、「设置」里多一页、「提示词」里多一份。写法见 `docs/DEVELOPER_GUIDE.md` 的「附加包」。
+- 第一个附加包是「遥控」，不在主程序里，在本仓库的 Releases 页单独下载；它的用法、许可和出处写在它自己的文件夹里。
+- 数据文件夹的 `config/app.toml` 里主程序不认识的整段设置不再报错，留给附加包自己读（顶层写错的单个设置照样报错）。
+- 不改数据库。
+
+English: add-ons. Optional features now live outside the main program: unzip an add-on's archive and double-click `安装.cmd` to install it (`卸载.cmd` uninstalls; no Python needed), or drop the add-on's folder into `addons` in your data folder (or next to the program) yourself; then restart. `tools/pack_addon.py` packs an add-on folder into such an archive. Add-ons are code with the same rights as the program itself, so install only those you trust — the program never downloads or installs one on its own, and the character has no action that could. A broken or mismatched add-on is skipped and the program starts as usual; `--no-addons` skips them all for one run. The first add-on, Remote, is not part of the main program and is a separate download on the Releases page.
+
+## [1.16.1] · 界面颜色 / Light theme
+
+- 「设置」窗口最下面多了一行「界面颜色」：深色（默认）或亮色（白底橙色）。选了马上生效，下次启动还是这个。管「设置」窗口、托盘菜单、提示框；她自己的窗口不变。
+- 「她的情绪」页的曲线图跟着明暗走（以前是写死的黑底）。
+
+English: the Settings window now has an "界面颜色" row at the bottom to switch the settings window, menus and dialogs between dark (default) and a light theme with an orange accent. Her own window is not affected.
+
+## [1.15.1] · 放回窗口的聊天记录照当时的样子；「设置」的标签自动分行 / Restored chat keeps its look; settings tabs wrap
+
+- 重新打开程序时放回窗口的聊天记录：
+  - 以前画过的图全堆在最上面、中间没有文字。现在图在它原来的位置上；比放回的那些话更早的图不放回。
+  - 以前所有的话都变成她最后用的那个颜色和字号。现在每句话是当时的颜色和字号。
+  - 她用大字喊的那句、她给的选项（点过以后的样子，不能再点）也放回来了；图是当时的大小。
+- `history_on_start` 现在只算话的条数，这些话中间的图、选项不占名额。
+- 「设置」窗口最上面的标签：一行放不下时自动分成几行，窗口多窄都能看到全部标签（以前是出两个小箭头）。
+- 不改数据库。从 1.15.0 更新不用再点「允许新动作」。
+
+English: when the program is reopened, the chat put back into the window now keeps its original order (pictures no longer pile up at the top), and every line keeps the colour and font size it had instead of taking her latest ones. Shouted lines and closed choices are restored too. The tabs at the top of the Settings window now wrap onto several rows instead of showing scroll arrows.
+
+## [1.15.0] · 更多情绪、被冷落、她自己去睡觉 / Richer emotions, loneliness, real sleep
+
+**更新之后要点一下**：「设置」→「能力」页点「允许新动作」，再勾上 L1 的「自己去睡觉」，她才能睡。没勾时困意一直是 50，其他和以前一样。
+
+### 情绪
+
+- **孤单**（第十种情绪，画在雷达图上，三小时消退一半）：很久没人理她（45 分钟以上）、她自己也没事做（无聊 40 以上）时往上走。
+  - 你在电脑前却不理她：涨得快，还会跟着难过，孤单高了会有点生气。
+  - 你不在电脑前，或者程序不知道你在不在：只是慢慢有点孤单。
+  - 「在不在电脑前」只来自 L4 的「知道电脑前有没有人」（多久没动键盘鼠标），程序不看你在用什么软件。
+  - 你发消息、点她的选项、动她的窗口，孤单就掉下去。
+- **好久不见**：程序关了 8 小时、20 小时、3 天、7 天以上再打开，分档加孤单、难过、担心、生气。关了 1 小时以上，启动时程序如实告诉她关了多久。
+- **更多表现**：内置的「情绪倾向」重写。原来的七段写得更多样，新增九段：很开心、很难过、很生气、被冷落、担心、吃醋、好久不见、刚睡醒、被吵醒，都写了窗口上的表现（大小、位置、透明度、字号、颜色、露不露面）。只写倾向，不写台词，做不做由她决定。
+  - 你改过的 `prompts/tendencies.md`：你写了的段照你的，没写的段用内置的补上；不想要某一段，在那一段下面只写一个「无」字。
+- **生气了可以把窗口藏起来**：你从托盘把窗口打开时程序会告诉她，她气没消可以再藏。她藏的被你连着打开 3 次之后，30 分钟里不能再藏（`permissions.toml` 的 `hide_times_before_wait`、`hide_wait_after_user_minutes`）。你亲手关掉的窗口她照旧不能自己打开。
+- 三个新组合（她看不到名字）：孤单 + 难过、孤单 + 生气、孤单 + 无聊。她自己能说的心情多了「孤单」「困」。
+
+### 睡觉
+
+- **困意**（0 到 100，50 是不困也不特别精神）：醒着每小时涨 4，睡着每小时掉 35，熬到头也只要三个小时睡回来。困意高了精力低。程序关着的时间按睡着算。
+- **新动作 `go_to_sleep`**（能力「自己去睡觉」，L1）：什么时候睡、睡多久都由她自己说，默认范围 10 分钟到 10 小时（`config/app.toml` 新增 `[rest]`）。
+- **睡着时**：标题栏显示「· 睡着了」；不自主醒来，不调用模型；你发的消息先收着，窗口里用灰字说明一次，她醒来一起回；挪窗口、改大小她不知道。
+- **怎么醒**：
+  - 晃窗口、连着点、按住、拖着走，三分钟里够次数才醒：睡得浅 2 次，平时 3 次，还很困时 4 次。只发消息不会醒。
+  - 托盘菜单「叫醒她」、「设置」→「她的情绪」页的「叫醒她」按钮：一定会醒。
+  - 她自己定的闹钟响了会醒；到了她说的时间自己醒。
+- **醒了以后**：程序把事实告诉她（几点睡到几点、怎么醒的、原本打算睡到几点、你发了几条消息）。没睡够被弄醒有一点起床气。要不要接着睡由她自己决定，程序不掷骰子。
+- 睡着时关掉程序：下次打开，没到时间接着睡，过了就算自己醒了，收着的消息还在。
+- 暂停、退出、停止当前动作，她睡着时照常能用。
+- 说自己「困」「累」时，精力只会往下、困意只会往上。
+
+### 其他
+
+- 启动器（双击 `启动ATI.cmd`）：程序启动失败有时不提示（程序加载要两秒多，启动器只看开头两秒）。现在等到程序真的跑起来才算启动成功。
+- 很长的时间写成「4 天」「4 天 5 小时」。
+- 「聊天记录」页里她去睡写成一行灰字。
+- 真实验收工具 `tools/sleep_eval.py`（默认不发请求）。新增测试 27 项。
+
 ## [1.14.2] · 运动感知、去 AI 腔、对话长度、操控电脑 / Motion sense, plain talk, context length, computer use
 
 这一版包含 1.11.1 之后的全部改动。

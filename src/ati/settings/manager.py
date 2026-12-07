@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -410,6 +411,30 @@ class MotionSection(_Section):
     drag_weight: float = Field(default=0.35, ge=0.0, le=0.8)
 
 
+class RestSection(_Section):
+    """她自己去睡觉（1.15.0，见 emotion/slumber.py）。什么时候睡、睡多久由她自己说，这里只是范围和叫醒的难易。"""
+
+    #: 她说要睡的时间，最短几分钟、最长几小时（超出的改到这个范围里）
+    min_minutes: float = Field(default=10.0, ge=1.0, le=120.0)
+    max_hours: float = Field(default=10.0, ge=0.5, le=24.0)
+    #: 睡着时，用户晃窗口、连着点、按住、拖着走，几分钟之内要来几次才醒：
+    #: 刚睡下或快睡够（睡得浅）、平时、困意还很重（睡得沉）
+    disturbances_light: int = Field(default=2, ge=1, le=20)
+    disturbances: int = Field(default=3, ge=1, le=20)
+    disturbances_deep: int = Field(default=4, ge=1, le=20)
+    #: 上面说的「几分钟之内」是多少秒
+    disturb_window_seconds: float = Field(default=180.0, ge=10.0, le=3600.0)
+
+
+class InterfaceSection(_Section):
+    """「设置」、菜单这些窗口的颜色（1.16.1，见 dev/theme.py）。附加包自己的窗口也跟着。
+
+    她自己的窗口不归这里管（那是 [appearance]）。用户在「设置」窗口最下面选的在 data/interface.json。"""
+
+    #: dark：深色（原来的）；light：亮色（白底橙色）
+    theme: Literal["dark", "light"] = "dark"
+
+
 class AppConfig(_Section):
     """config/app.toml"""
 
@@ -428,6 +453,8 @@ class AppConfig(_Section):
     computer: ComputerSection = ComputerSection()
     plain_talk: PlainTalkSection = PlainTalkSection()
     motion: MotionSection = MotionSection()
+    rest: RestSection = RestSection()
+    interface: InterfaceSection = InterfaceSection()
     logging: LoggingSection = LoggingSection()
     paths: PathsSection = PathsSection()
 
@@ -618,6 +645,10 @@ class LimitsSection(_Section):
     #: 她改的被用户连着改回去这么多次之后，pin_wait_after_user_minutes 分钟里不能再改回去（0 分钟 = 不用等）
     pin_times_before_wait: int = Field(default=3, ge=1, le=10)
     pin_wait_after_user_minutes: int = Field(default=30, ge=0, le=1440)
+    #: 她自己藏起来的窗口（hide_window）被用户连着重新打开这么多次之后，
+    #: hide_wait_after_user_minutes 分钟里不能再藏（1.15.0；0 分钟 = 不用等）
+    hide_times_before_wait: int = Field(default=3, ge=1, le=10)
+    hide_wait_after_user_minutes: int = Field(default=30, ge=0, le=1440)
 
     @model_validator(mode="after")
     def _font_range_is_ordered(self) -> "LimitsSection":
@@ -649,6 +680,8 @@ class Settings:
     permissions: PermissionsConfig = PermissionsConfig()
     #: 只来自 models.toml 的模型配置（不含用户在界面里的选择）。None 表示和 models 相同。
     base_models: ModelsConfig | None = None
+    #: app.toml 里主程序不认识的段（例如 [remote]）：留给附加包自己读、自己检查（见 ati/addons.py）
+    extra_sections: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def resolve(self, relative: str) -> Path:
         """把配置中的相对路径解析为绝对路径（相对于项目根目录）。"""
@@ -697,11 +730,21 @@ class SettingsManager:
         """读取全部配置。user_choices=False 时不合并用户在「模型配置」界面里保存的选择。"""
         from ati.settings.model_choices import ModelChoiceStore, apply_choices
 
-        app = self._load_model(APP_CONFIG, AppConfig)
+        # app.toml 里主程序不认识的段留给附加包（没装那个附加包时就是放着不用）。
+        # 只放过整段的：顶层写错的单个设置照样报错
+        app_data = self._read_toml(self.config_dir / APP_CONFIG)
+        extra = {
+            name: value for name, value in app_data.items()
+            if name not in AppConfig.model_fields and isinstance(value, dict)
+        }
+        app = self._validate(
+            self.config_dir / APP_CONFIG, {name: value for name, value in app_data.items() if name not in extra}, AppConfig
+        )
         base_models = self._load_model(MODELS_CONFIG, ModelsConfig)
         permissions = self._load_model(PERMISSIONS_CONFIG, PermissionsConfig)
         settings = Settings(
-            root=self.root, app=app, models=base_models, permissions=permissions, base_models=base_models
+            root=self.root, app=app, models=base_models, permissions=permissions, base_models=base_models,
+            extra_sections=extra,
         )
         if not user_choices:
             return settings
@@ -710,7 +753,10 @@ class SettingsManager:
 
     def _load_model[T: BaseModel](self, filename: str, model: type[T]) -> T:
         path = self.config_dir / filename
-        data = self._read_toml(path)
+        return self._validate(path, self._read_toml(path), model)
+
+    @staticmethod
+    def _validate[T: BaseModel](path: Path, data: dict[str, Any], model: type[T]) -> T:
         try:
             return model.model_validate(data)
         except ValidationError as exc:

@@ -135,14 +135,21 @@ class Agent(QObject):
         observations: Callable[[], list[Event]] | None = None,
         prepare: Callable[[tuple[str, ...], list[Turn], Callable[[], None]], None] | None = None,
         plain_talk: PlainTalkGuard | None = None,
+        sleep_gate: Callable[[str | None], bool] | None = None,
+        message_filter: Callable[[str], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         """autonomy_gate：自主唤醒发出请求前调用，返回不能调用的原因（可以时返回 None）。
+        sleep_gate：收到用户消息（None：用户点了她的选项）时先问一下；返回 True 表示她睡着了、这条先收着
+        （1.15.0，见 ati.emotion.slumber），这里就不处理、不调用模型。
         observations：开始处理用户消息时调用，取走还没告诉角色的窗口事件。
         prepare：开始一轮之前要先在后台做好的事（按意思想起来，见 ati.core.recall.Recollection.prepare）：
         (用户这次发来的文字, 之前的对话, 做好了调用的函数)。做好之前她还是「空闲」，不调用模型。"""
         super().__init__(parent)
         self._prepare = prepare
+        self._sleep_gate = sleep_gate
+        #: 用户发来的消息先给它看：返回 True 表示这条是给程序的（附加包的关键词，见 ati/addons.py），不交给她
+        self._message_filter = message_filter
         #: 正在准备的、已经准备好的是哪一轮：("user", 文字) 或 ("auto", 之前有几轮)
         self._preparing_key: tuple | None = None
         self._prepared_key: tuple | None = None
@@ -241,7 +248,27 @@ class Agent(QObject):
             # 暂停意味着停止一切活动，所以连模型都不调用
             self.notice.emit(PAUSED_NOTICE)
             return
+        if self._message_filter is not None and self._message_filter(text):
+            return  # 这条是给程序的，不是给她的
+        if self._sleep_gate is not None and self._sleep_gate(text):
+            return  # 她睡着了：消息先收着，醒来再看
         self._accept_user_input(text)
+
+    def handle_held_messages(self, texts: list[str]) -> None:
+        """她睡着时收着的几条用户消息，醒来一起交给她：当作连着发来的几条，一轮里回（1.15.0）。"""
+        if self._closed or not texts:
+            return
+        for text in texts[:-1]:
+            self.user_input.emit(text)
+            self._pending.append(text)
+            if self._first_pending_at is None:
+                self._first_pending_at = self._clock()
+        self._accept_user_input(texts[-1])
+
+    def carry(self, event: Event) -> None:
+        """把一件事留到下一轮一并告诉她（例如她刚睡醒，马上要处理睡着时收着的用户消息）。"""
+        if not self._closed and event.type in OBSERVED_EVENTS:
+            self._carry.append(event)
 
     @Slot(int, int)
     def handle_choice(self, interaction_id: int, index: int) -> None:
@@ -255,6 +282,8 @@ class Agent(QObject):
             # 暂停时不调用模型；选项留着，取消暂停后还能点
             self.notice.emit(PAUSED_CHOICE_NOTICE)
             return
+        if self._sleep_gate is not None and self._sleep_gate(None):
+            return  # 她睡着了：选项留着，醒来还能点
         chosen = surface.resolve(interaction_id, index)
         if chosen is None:
             return

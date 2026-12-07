@@ -302,6 +302,7 @@ CODE_QUEUE_FULL = "queue_full"  # 排队的动作太多
 CODE_PAUSED = "paused"  # 用户暂停期间不接受动作
 CODE_SHUTTING_DOWN = "shutting_down"  # 程序正在退出
 CODE_USER_CLOSED_WINDOW = "user_closed_window"  # 用户亲手关了窗口，不得擅自重新显示
+CODE_USER_REOPENED = "user_reopened_window"  # 她藏起来的窗口被用户连着重新打开，过一阵才能再藏（1.15.0）
 CODE_NO_WAY_BACK = "no_way_back"  # 隐藏后用户将无法找回窗口
 CODE_CANCELLED_BY_PAUSE = "cancelled_by_pause"
 CODE_CANCELLED_BY_USER = "cancelled_by_user"

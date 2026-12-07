@@ -28,6 +28,7 @@ from ati.settings import PermissionsConfig
 from ati.learning.actions import LEARNING_ACTION_NAMES
 from ati.web.actions import WEB_ACTION_NAMES
 from ati.computer.actions import COMPUTER_ACTION_NAMES
+from ati.emotion.slumber import GO_TO_SLEEP
 
 
 def test_levels_cover_every_action_exactly_once():
@@ -37,7 +38,7 @@ def test_levels_cover_every_action_exactly_once():
         | set(COMPUTER_ACTION_NAMES)
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
-    assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION}
+    assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION, GO_TO_SLEEP}
     assert set(CAPABILITY_NAMES) == set(ALL_CAPABILITIES)
     assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"]
 
@@ -46,7 +47,8 @@ def test_levels_follow_the_users_order():
     # 1.9.2 用户要求：她在设定上是真人，本来就会记事、会等，所以自主经验和等待放在 L1；上网和自主学习合成 L6「学习」
     assert capabilities_up_to("L0") == ("type_text", "append_text")
     assert set(capabilities_up_to("L1")) == {
-        "type_text", "append_text", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION
+        "type_text", "append_text", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION,
+        GO_TO_SLEEP,  # 1.15.0：她在设定上是真人，本来就会睡觉
     }
     assert "set_font_size" in capabilities_up_to("L2") and "set_font_size" not in capabilities_up_to("L1")
     assert "move_window" in capabilities_up_to("L3") and "move_window" not in capabilities_up_to("L2")
@@ -106,7 +108,7 @@ def test_grant_and_revoke_are_saved_and_signalled(tmp_path, qapp):
     assert manager.set_level("L1") is True  # 开放 L1 的六项，收回 move_window
     assert seen == [
         (("move_window",), ()),
-        (("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION), ("move_window",)),
+        (("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION, GO_TO_SLEEP), ("move_window",)),
     ]
     assert manager.level == "L1"
     with pytest.raises(ValueError):

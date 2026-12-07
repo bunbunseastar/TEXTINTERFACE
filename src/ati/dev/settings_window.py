@@ -4,6 +4,7 @@
 「动作测试」页只在开发者模式（命令行参数 --dev-panel）里加进来。
 关闭这个窗口只是把它藏起来，不影响角色窗口，也不退出程序。
 
+最上面的标签一行放不下时自动分成几行（1.15.1），不用点箭头翻。
 每一页都放在能上下滚动的区域里：内容多的页（比如「记忆」）不会把窗口撑得比屏幕还高。
 窗口每次显示、改变大小时都放回屏幕里，标题栏（最小化、关闭按钮）不会跑到屏幕外面。
 """
@@ -11,9 +12,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QGuiApplication, QIcon
-from PySide6.QtWidgets import QFrame, QScrollArea, QStyle, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QScrollArea, QStyle, QVBoxLayout, QWidget
 
 from ati.dev.text_viewer import keep_on_screen
+from ati.dev.wrapping_tabs import WrappingTabs
 
 SETTINGS_TITLE = "设置"
 
@@ -27,8 +29,11 @@ class SettingsWindow(QWidget):
         self.resize(680, 740)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(6, 6, 6, 6)
-        self.tabs = QTabWidget()
-        outer.addWidget(self.tabs)
+        # 标签一行放不下就自动排到下一行，窗口多窄都能看到全部标签（1.15.1；以前是出两个小箭头）
+        self.tabs = WrappingTabs()
+        outer.addWidget(self.tabs, 1)
+        #: 最下面的一行（界面颜色，1.16.1）。没有的时候是 None
+        self.footer: QWidget | None = None
         #: 每一页外面包的滚动区域 → 这一页
         self._pages: dict[QScrollArea, QWidget] = {}
         self._placing = False
@@ -53,6 +58,14 @@ class SettingsWindow(QWidget):
     def has_page(self, page: QWidget | None) -> bool:
         wrapper = self._wrapper(page)
         return wrapper is not None and self.tabs.indexOf(wrapper) >= 0
+
+    def set_footer(self, widget: QWidget) -> None:
+        """在所有页的下面放一行（不跟着页面滚动）。"""
+        if self.footer is not None:
+            self.layout().removeWidget(self.footer)
+            self.footer.deleteLater()
+        self.footer = widget
+        self.layout().addWidget(widget)
 
     def current_page(self) -> QWidget | None:
         """现在显示的是哪一页。"""

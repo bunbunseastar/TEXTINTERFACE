@@ -75,15 +75,16 @@ def fitted_cell(cell: int, rows: tuple[str, ...], max_pixels: int = MAX_PICTURE_
     return max(1, min(int(cell), int(max_pixels) // side))
 
 
-def history_picture(item: dict, cell: int = 14) -> QImage | None:
-    """从保存的格子与调色板重画，历史缩略图的最长边不超过 120 像素。"""
+def history_picture(item: dict, cell: int = 14, max_pixels: int = 120) -> QImage | None:
+    """从保存的格子与调色板重画，最长边不超过 max_pixels 像素（「聊天记录」页里是 120 像素的小图；
+    放回窗口时按当时的大小画，见 TerminalBody.show_chat_history）。"""
     try:
         colors = item["colors"]
         rows = normalize_rows(item["rows"], len(colors))
         side = max(picture_size(rows))
-        if side > 120 or not all(QColor(c).isValid() for c in colors):
+        if side > max_pixels or not all(QColor(c).isValid() for c in colors):
             return None
-        return render_picture(rows, colors, min(cell, 120 // side))
+        return render_picture(rows, colors, max(1, min(int(cell), int(max_pixels) // side)))
     except (ValueError, TypeError, IndexError, KeyError):
         return None
 

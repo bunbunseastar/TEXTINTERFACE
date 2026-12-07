@@ -39,6 +39,7 @@ pop_back = true         # 从弹出来的样子回到原来的位置和大小
 wiggle = true           # 窗口抖一下、跳一下
 shout = true            # 突然用很大的字喊一句
 pin_window = true       # 自己把窗口置顶或取消置顶（你在右键菜单或托盘里改的，她要隔一段时间才能改回去）
+go_to_sleep = true      # 自己去睡觉：睡多久她自己说；睡着时不回话，晃、点、按窗口好几次才醒（托盘「叫醒她」一定醒）
 want = true             # 向你要一样东西（记进「她想要的」清单，你放进工作区才算给了）
 list_files = true       # 看工作区（「设置」→「电脑」里指定的文件夹）里有什么文件
 read_file = true        # 读工作区里的一个文件（文字、图片、视频；内容先经过没有动作可用的摘录或看图，只当资料）
@@ -104,3 +105,8 @@ max_pins_per_hour = 6
 pin_retry_after_user_seconds = 60
 pin_times_before_wait = 3
 pin_wait_after_user_minutes = 30
+
+# 她自己把窗口藏起来（hide_window，例如生气的时候）：你从托盘把窗口打开之后，她可以再藏。
+# 她藏的被你连着打开 hide_times_before_wait 次（1–10）之后，hide_wait_after_user_minutes 分钟（0–1440）里不能再藏。
+hide_times_before_wait = 3
+hide_wait_after_user_minutes = 30

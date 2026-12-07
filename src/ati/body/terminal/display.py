@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
@@ -94,6 +96,7 @@ class TerminalDisplay(QTextEdit):
         self._last_text_at: float | None = None
         self._blank_line_after = appearance.blank_line_after_seconds
         self._default_font_size = appearance.font_size
+        self._default_color = appearance.text_color.lower()
         self._character_font_size = appearance.font_size
         self._character_color = appearance.text_color.lower()
 
@@ -247,6 +250,21 @@ class TerminalDisplay(QTextEdit):
             block = block.next()
         self.viewport().update()
 
+    def append_closed_choices(self, options: list[str], chosen: int | None = None) -> None:
+        """另起一行放一组已经不能点的选项（放回以前的记录时用）。和点过以后的样子一样：
+        点了的那项是用户文字的颜色，其余的灰；字号是她现在的（as_before 里是当时的）。"""
+        stick_to_bottom = self._is_at_bottom()
+        self._begin_character_entry()
+        dim = self._formats[NOTICE].foreground()
+        picked = self._formats[USER].foreground()
+        for index, option in enumerate(options):
+            if index:
+                self._insert(CHOICE_GAP, self._formats[CHARACTER])
+            fmt = QTextCharFormat(self._formats[CHARACTER])
+            fmt.setForeground(picked if index == chosen else dim)
+            self._insert(format_choice(option), fmt)
+        self._after_insert(stick_to_bottom)
+
     def _dim_picture(self, interaction_id: int, image_format: QTextImageFormat) -> None:
         stored = self._pictures.pop(interaction_id, None)
         if stored is None:
@@ -326,6 +344,25 @@ class TerminalDisplay(QTextEdit):
         self._formats[CHARACTER].setForeground(QColor(color))
         self._cursor_color = QColor(color)
         self.viewport().update()
+
+    @contextmanager
+    def as_before(self, font_size: object = None, color: object = None) -> Iterator[None]:
+        """放回以前的记录时用：这一段里她的字用当时的字号和颜色，没记下来的用设置里默认的（不是她现在的）。
+        出来以后，她现在的字号和颜色和进来之前一样。"""
+        current = self._formats[CHARACTER]
+        past = QTextCharFormat()
+        shade = QColor(color) if isinstance(color, str) and color else QColor()
+        past.setForeground(shade if shade.isValid() else QColor(self._default_color))
+        sized = isinstance(font_size, (int, float)) and not isinstance(font_size, bool) and font_size > 0
+        past.setFontPointSize(float(font_size if sized else self._default_font_size))
+        self._formats[CHARACTER] = past
+        try:
+            yield
+        finally:
+            self._formats[CHARACTER] = current
+
+    def default_font_size(self) -> int:
+        return self._default_font_size
 
     def scroll_to_bottom(self) -> None:
         bar = self.verticalScrollBar()

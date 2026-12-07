@@ -271,6 +271,7 @@ class ContextBuilder:
         history_window: Callable[[list[Turn]], tuple[int, str]] | None = None,
         body_status: Callable[[], str] | None = None,
         feel_status: Callable[[], str] | None = None,
+        extra_sections: Callable[[], list[tuple[str, str]]] | None = None,
         extra_system: Callable[[], str] | None = None,
     ) -> None:
         """autonomy_status：返回自主活动现状的说明（由调度器提供），附在每次事件后面。
@@ -293,6 +294,8 @@ class ContextBuilder:
         #: 「你的窗口」：弹出来挡着屏幕之类她要记着收回的事（1.12.7）
         self._body_status = body_status
         self._feel_status = feel_status
+        #: 附加包要给她看的那几段：[(标题, 内容)]（见 ati/addons.py）。调用它不能改状态：一轮里可能拼好几次
+        self._extra_sections = extra_sections
         #: 加在系统消息最后的（去 AI 腔开着时的「说话的样子」，1.13.0）
         self._extra_system = extra_system
         self._registry = registry
@@ -461,6 +464,10 @@ class ContextBuilder:
             feel = self._feel_status()
             if feel.strip():
                 pending.append(_section("你身上的感觉", feel))
+        if self._extra_sections is not None:
+            for title, text in self._extra_sections():
+                if text.strip():
+                    pending.append(_section(title, text))
         if self._interaction_status is not None:
             waiting = self._interaction_status()
             if waiting.strip():

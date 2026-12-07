@@ -32,12 +32,15 @@ from ati.actions import ActionExecutor, PermissionManager, build_default_registr
 from ati.actions.body_language import PopOutStage, register_body_language_actions, streak_of
 from ati.actions.interaction import register_interaction_actions
 from ati.body.terminal import TerminalBody, TrayController, make_app_icon
+from ati.body.terminal.interaction import PICTURE_ECHO
 from ati.core.agent import (  # noqa: F401 - 程序提示统一从这里导出
     ACTION_FAILED_NOTICE,
+    CHOICE_MESSAGE,
     MODEL_ERROR_NOTICE,
     PAUSE_CANCELLED_NOTICE,
     PAUSED_NOTICE,
     PENDING_CANCELLED_NOTICE,
+    PICTURE_MESSAGE,
     STATE_IDLE,
     Agent,
 )
@@ -79,6 +82,7 @@ from ati.core.events import (
     CAPABILITY_REVOKED,
     CAPABILITY_UNLOCKED,
     EVENT_DESCRIPTIONS,
+    WOKE_UP,
     WINDOW_CLICKED,
     WINDOW_DRAGGING,
     WINDOW_PRESSED,
@@ -89,8 +93,10 @@ from ati.core.events import (
     EventBus,
 )
 from ati.emotion.service import EmotionService
+from ati.emotion.slumber import BY_ALARM, BY_USER, GO_TO_SLEEP, Slumber, register_sleep_action, saved_asleep
 from ati.core.model_runner import ModelRunner
 from ati.core.scheduler import Scheduler
+from ati.emotion.service import span_text
 from ati.llm import LLMProviderError, create_provider
 from ati.llm.embeddings import create_embedding_client
 from ati.llm.mock_provider import MOCK_TAG, MockProvider
@@ -120,7 +126,16 @@ from ati.settings.manager import PERMISSIONS_CONFIG, ConfigError, LoggingSection
 from ati.settings.permissions_file import allow_actions, missing_actions
 from ati.settings.model_choices import ModelChoiceStore, apply_choices
 from ati.settings.autonomy_store import AutonomyStore
-from ati.settings.web_store import AgentStore, ComputerStore, LearningStore, MotionStore, PlainTalkStore, WebStore
+from ati.settings.web_store import (
+    AgentStore,
+    ComputerStore,
+    InterfaceStore,
+    LearningStore,
+    MotionStore,
+    PlainTalkStore,
+    WebStore,
+)
+from ati.addons import AddonManager, default_dirs as default_addon_dirs
 from ati.learning.actions import register_learning_actions
 from ati.learning.book import LearningBook
 from ati.learning.worker import LearningWorker, learning_sections
@@ -213,6 +228,31 @@ def read_prompts(settings: Settings, character: CharacterProfile) -> tuple[str, 
     return system, decision, legacy is not None
 
 
+def as_shown_in_window(rows: list[dict]) -> list[dict]:
+    """放回窗口之前：她给的选项标上用户点了第几个（chosen）；程序替用户发给她的那条「（点了……）」
+    标上窗口里当时显示的那句（shown：选项上的字，或者「（点了这张图）」）。不改记录本身。"""
+    rows = [dict(row) for row in rows]
+    for index, row in enumerate(rows):
+        if row["kind"] == "choices":
+            expected = {CHOICE_MESSAGE.format(option=option): number for number, option in enumerate(row["options"])}
+        elif row["kind"] == "picture" and row.get("clickable"):
+            label = row.get("label") or ""
+            expected = {PICTURE_MESSAGE.format(label=f"「{label}」" if label else ""): 0}
+        else:
+            continue
+        for later in rows[index + 1:]:
+            if later["kind"] != "message":
+                break  # 下一组选项、下一张图出现时，这一个已经不能点了
+            if later["role"] == "user" and later["text"] in expected:
+                if row["kind"] == "choices":
+                    row["chosen"] = expected[later["text"]]
+                    later["shown"] = row["options"][row["chosen"]]
+                else:
+                    later["shown"] = PICTURE_ECHO
+                break
+    return rows
+
+
 class AtiApplication(QObject):
     """把身体、托盘、模型后端、动作系统和角色核心组装在一起，并负责有序退出。"""
 
@@ -230,10 +270,12 @@ class AtiApplication(QObject):
         fallback_to_mock: bool = False,
         autonomy: bool = True,
         first_run: bool = False,
+        addon_dirs: Sequence[Path] = (),
     ) -> None:
         """fallback_to_mock：对话用的模型后端无法创建时（多半是还没填密钥），不报错退出，
         而是临时改用测试后端启动，让用户能打开「模型配置」把它改好。
-        autonomy=False：这一次运行不自主唤醒（不改变保存的设置）。"""
+        autonomy=False：这一次运行不自主唤醒（不改变保存的设置）。
+        addon_dirs：去哪些文件夹找附加包（见 ati/addons.py）。不给就一个都不装。"""
         super().__init__()
         self.settings = settings
         self._qt_app = qt_app
@@ -325,6 +367,13 @@ class AtiApplication(QObject):
         self.learning_book: LearningBook | None = None
         #: 情绪（P15）：心情、精力、无聊，记在记忆库里，所以要开着长期记忆
         self.emotion: EmotionService | None = None
+        #: 她自己去睡觉（1.15.0）：有情绪（长期记忆开着）才有
+        self.slumber: Slumber | None = None
+        #: 她睡醒了、但那时程序暂停着：等取消暂停再把这件事和睡着时收着的消息交给她
+        self._woke_undelivered: tuple[Event, list[str], bool] | None = None
+        #: 正在启动时恢复上一次的睡觉状态（这时醒来的，和「程序启动」那一次一起告诉她）
+        self._resuming_slumber = False
+        self._wake_action: QAction | None = None
         self.emotion_page = None
         self.motion_page = None
         #: 她想要的东西（P16）：清单记在记忆库里，所以要开着长期记忆
@@ -396,8 +445,22 @@ class AtiApplication(QObject):
                 available=lambda: "用户暂停了她" if self.body.is_paused else None,
                 parent=self,
             )
-            self.emotion = EmotionService(self.memory_store, parent=self)
+            self.emotion = EmotionService(self.memory_store, presence=self._user_present, parent=self)
             self.emotion.tendencies = self._read_tendencies(self.character)
+            # 她自己去睡觉（1.15.0）：睡着时不理人，困意掉得快
+            self.slumber = Slumber(
+                self.memory_store,
+                self.emotion,
+                lambda: self.settings.app.rest,
+                available=lambda: self.permissions.is_enabled(GO_TO_SLEEP),
+                notify=lambda text: self.body.show_notice(text),
+                parent=self,
+            )
+            self.emotion.rest = self.slumber.rest_mode
+            self.emotion.extra_sections = self.slumber.sections
+            register_sleep_action(self.registry, self.slumber)
+            # 程序关着的那段时间算进去；关了很久就有点孤单、难过（她是睡着时被关掉、现在还没到醒的时间，就不算）
+            self.emotion.on_startup(asleep=saved_asleep(self.memory_store, time.time()))
             self.wishes = WishService(
                 # 每个人设一个工作区（记忆库也是每个人设一份，收到过哪些文件记在记忆库里）
                 self.memory_store, settings.root / WORKSPACE_DIR / self.character_id,
@@ -498,6 +561,7 @@ class AtiApplication(QObject):
             chain_actions=(WEB_FOLLOW_UP_ACTIONS if self.web is not None else frozenset())
             | (COMPUTER_FOLLOW_UP_ACTIONS if self.computer is not None else frozenset()),
             can_schedule=lambda: self.capabilities.is_granted(SCHEDULE_WAKE),
+            asleep=lambda: self.slumber is not None and self.slumber.asleep,
             parent=self,
         )
         self.activity = ActivityLog(settings.log_dir)
@@ -541,6 +605,12 @@ class AtiApplication(QObject):
             user_name=self.naming.user_name,
             parent=self,
         )
+        # 「设置」、菜单的颜色（1.16.1）：深色或亮色。启动时在 configure_qt_application 里用上
+        self.interface_store = InterfaceStore(settings.data_dir)
+        self.interface_settings = self.interface_store.apply(settings.app.interface)
+        # 附加包（1.19.0，见 ati/addons.py）：想要才装的功能。这里装上，它们登记的东西下面各处来拿；
+        # 一个都没有时就是一堆空列表。情绪、睡觉只是交给附加包用，那两边不知道有附加包
+        self.addons = AddonManager(self, addon_dirs)
         self.context_builder = ContextBuilder(
             system_prompt=system_prompt,
             decision_prompt=decision_prompt,
@@ -566,6 +636,7 @@ class AtiApplication(QObject):
             history_window=self.history.window,
             body_status=self.pop_out_stage.describe_for_model,
             feel_status=self.body.describe_feel,
+            extra_sections=self.addons.context_sections,
             extra_system=lambda: self.plain_talk_text if self.plain_talk_on() else "",
         )
         self.agent = Agent(
@@ -579,8 +650,12 @@ class AtiApplication(QObject):
             observations=self.scheduler.take_pending,
             prepare=self.recollection.prepare if self.semantic is not None else None,
             plain_talk=PlainTalkGuard(lambda: self.plain_talk_settings, self.plain_talk_on),
+            sleep_gate=self.slumber.hold if self.slumber is not None else None,
+            message_filter=self.addons.filter_message,
             parent=self,
         )
+        self.agent.request_sent.connect(self.addons.request_sent)
+        self.agent.turn_finished.connect(self.addons.turn_finished)
         self.agent.notice.connect(self.body.show_notice)
         self.agent.request_sent.connect(self.scheduler.record_call)
         self.agent.turn_finished.connect(self.activity.record)
@@ -630,6 +705,10 @@ class AtiApplication(QObject):
             )
         if self.emotion is not None:
             self._connect_emotion()
+        if self.slumber is not None:
+            self.slumber.woke.connect(self._on_woke)
+            self.slumber.changed.connect(self._on_slumber_changed)
+            self.body.signals.paused_changed.connect(lambda paused: None if paused else self._deliver_woke())
         if self.semantic is not None:
             # 新记下的记忆：过一会儿算向量
             self.agent.turn_finished.connect(lambda _turn: self.semantic.schedule_sync())
@@ -650,6 +729,12 @@ class AtiApplication(QObject):
             self._build_autonomy_menu()
             self._backend_menu = self.tray.add_menu("模型后端")
             self._build_backend_menu()
+            if self.slumber is not None:
+                self._wake_action = self.tray.add_action("叫醒她", self.wake_her)
+                self._wake_action.setEnabled(False)
+            for item in self.addons.tray_items:
+                item.action = self.tray.add_action(item.title, item.callback)
+                item.action.setVisible(item.visible)
             self.tray.add_action("设置", self.open_settings)
             self.tray.add_action("模型配置", self.open_model_config)
         #: 「设置」窗口：第一次打开时才创建
@@ -859,6 +944,8 @@ class AtiApplication(QObject):
     @Slot(object)
     def _on_alarm_rang(self, alarm: dict) -> None:
         """闹钟响了：放声音、弹提示（程序做的，不是她说话）。叫醒她是 AlarmClock 发的事件。"""
+        if self.slumber is not None:
+            self.slumber.wake(BY_ALARM)  # 她睡着了：自己定的闹钟会叫醒她
         if self.computer_settings.alarm_sound:
             from ati.dev.computer_page import ring
 
@@ -924,6 +1011,22 @@ class AtiApplication(QObject):
         except PromptError as exc:
             log.error("「说话的样子」提示词读不了，去 AI 腔这次只用程序检查：%s", exc)
             return ""
+
+    def set_theme(self, theme: str) -> str | None:
+        """「设置」窗口最下面选了界面颜色：记进 data/interface.json，马上生效。返回出错的原因。"""
+        from ati.dev.theme import apply_theme
+
+        section = self.interface_settings.model_copy(update={"theme": theme})
+        problem = None
+        try:
+            self.interface_store.save(section, self.settings.app.interface)
+        except OSError as exc:
+            log.error("保存界面颜色失败：%s", exc)
+            problem = f"这次用上了，但没有记下来：{exc}"
+        self.interface_settings = section
+        apply_theme(self._qt_app, theme)
+        log.info("界面颜色：%s", theme)
+        return problem
 
     def save_motion_settings(self, section) -> str | None:
         """「设置」→「运动感知」里点了保存：写进 data/motion.json，立刻生效。返回出错的原因。"""
@@ -1057,14 +1160,69 @@ class AtiApplication(QObject):
 
             wishes.answered.connect(answered)
 
+    # ---- 她自己去睡觉（1.15.0）----
+
+    def _user_present(self) -> bool | None:
+        """用户现在在不在电脑前。只有开放了「知道电脑前有没有人」才知道；读不到时为 None。"""
+        if not self.permissions.is_enabled(GET_IDLE_STATE):
+            return None
+        idle = self.environment.idle_seconds()
+        if idle is None:
+            return None
+        return idle < self.environment.away_after_seconds
+
+    def wake_her(self) -> None:
+        """用户在托盘菜单或「她的情绪」页里点了「叫醒她」。用户说了算，一定会醒。"""
+        if self.slumber is not None and self.slumber.asleep:
+            log.info("用户点了「叫醒她」")
+            self.slumber.wake(BY_USER)
+
+    @Slot()
+    def _on_slumber_changed(self) -> None:
+        assert self.slumber is not None
+        asleep = self.slumber.asleep
+        self.body.show_asleep(asleep)
+        if self._wake_action is not None:
+            self._wake_action.setEnabled(asleep)
+        if asleep and self.sleep is not None:
+            # 她真的去睡了：正好看看该不该整理记忆、写日记（到没到时候由它自己判断）
+            self.sleep.schedule_check(SLEEP_AFTER_START_MS)
+        self.scheduler.status_changed.emit()
+
+    @Slot(str, object, object)
+    def _on_woke(self, reason: str, details: object, held: object) -> None:
+        """她醒了：把事实告诉她。睡着时收着的用户消息，现在当作用户消息交给她。"""
+        self._woke_undelivered = (Event(WOKE_UP, tuple(details or ())), list(held or ()), self._resuming_slumber)
+        # 等这一下的事都处理完（例如闹钟的事件也发出来）再交给她
+        QTimer.singleShot(0, self._deliver_woke)
+
+    def _deliver_woke(self) -> None:
+        if self._woke_undelivered is None or self._shut_down or self.body.is_paused:
+            return
+        event, held, at_startup = self._woke_undelivered
+        self._woke_undelivered = None
+        if held:
+            self.agent.carry(event)
+            self.agent.handle_held_messages(held)
+        elif at_startup:
+            # 程序刚启动（她在程序关着的时候睡到了时间）：和「程序启动」那一次一起告诉她
+            self.events.publish(event)
+        else:
+            self.scheduler.wake_from_sleep(event)
+
     def _read_tendencies(self, character: CharacterProfile) -> dict[str, str]:
-        """情绪倾向（P16）：用户覆盖了就用用户的。读不了就不附，不影响别的。"""
+        """情绪倾向（P16）：用户覆盖了就用用户的。读不了就不附，不影响别的。
+
+        1.15.0：用户的那份里没有的段（例如程序后来新加的「被冷落」「刚睡醒」），用内置的补上；
+        用户写了的段照用户的。不想要某一段：段名留着，下面只写一个「无」。"""
+        naming = naming_for(self.settings, character)
         try:
-            text = prompt_files.load(self.settings.prompts_dir, TENDENCIES, naming_for(self.settings, character))
+            sections = parse_tendencies(prompt_files.fill(prompt_files.builtin_text(TENDENCIES), naming))
+            sections.update(parse_tendencies(prompt_files.load(self.settings.prompts_dir, TENDENCIES, naming)))
         except PromptError as exc:
             log.error("情绪倾向读不了，这次不附：%s", exc)
             return {}
-        return parse_tendencies(text)
+        return {name: body for name, body in sections.items() if body.strip() != "无"}
 
     def _close_memory(self) -> None:
         if getattr(self, "history", None) is not None:
@@ -1150,6 +1308,8 @@ class AtiApplication(QObject):
     @Slot(str, object)
     def _on_user_window_event(self, kind: str, details: object) -> None:
         log.info("用户操作了窗口：%s %s", kind, " ".join(details or ()))
+        if self.slumber is not None and self.slumber.disturb(kind):
+            return  # 她睡着了：晃、点、按算弄了她一次（够了次数才醒）；别的她不知道
         if self.emotion is not None and kind in (WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_PRESSED, WINDOW_DRAGGING, WINDOW_RESTORED):
             self.emotion.on_user_window(EVENT_DESCRIPTIONS.get(kind, kind).rstrip("。"))
         if self.emotion is not None and kind == WINDOW_PINNED:
@@ -1167,6 +1327,8 @@ class AtiApplication(QObject):
             return True
         if name == FEEL_EMOTION:
             return self.emotion is not None
+        if name == GO_TO_SLEEP:
+            return self.slumber is not None and self.permissions.is_configured(name)
         return name in self.registry and self.permissions.is_configured(name)
 
     def actions_missing_from_permissions(self) -> list[str]:
@@ -1222,6 +1384,7 @@ class AtiApplication(QObject):
                 permissions=self.permissions,
                 autonomy=lambda: self.scheduler.settings,
                 has_emotion=self.emotion is not None,
+                rest=lambda: self.settings.app.rest,
             )
             if lines:
                 self.events.publish(Event(CAPABILITY_UNLOCKED, tuple(lines)))
@@ -1354,6 +1517,10 @@ class AtiApplication(QObject):
         from ati.dev.settings_window import SettingsWindow
 
         window = SettingsWindow(self.settings.app.app.name, self.body.window.windowIcon())
+        from ati.dev.theme import ThemePicker
+
+        self.theme_picker = ThemePicker(self.interface_settings.theme, self.set_theme)
+        window.set_footer(self.theme_picker)
         # 界面要把密钥写进 .env，所以需要 SecretStore。只有测试才会传入别的查找函数。
         store = self.secrets if isinstance(self.secrets, SecretStore) else SecretStore(self.settings.root)
         self.model_page = ModelConfigPage(
@@ -1447,7 +1614,10 @@ class AtiApplication(QObject):
         if self.emotion is not None:
             from ati.dev.emotion_page import EmotionPage
 
-            self.emotion_page = EmotionPage(self.emotion, granted=lambda: self.capabilities.is_granted(FEEL_EMOTION))
+            self.emotion_page = EmotionPage(
+                self.emotion, granted=lambda: self.capabilities.is_granted(FEEL_EMOTION),
+                slumber=self.slumber, wake=self.wake_her,
+            )
             window.add_page("她的情绪", self.emotion_page)
         from ati.dev.motion_page import MotionPage
 
@@ -1458,6 +1628,12 @@ class AtiApplication(QObject):
             describe=self.body.describe_feel,
         )
         window.add_page("运动感知", self.motion_page)
+        for title, factory in self.addons.settings_pages:
+            # 附加包的页：建不出来只少这一页，不拖累「设置」窗口
+            try:
+                window.add_page(title, factory())
+            except Exception:  # noqa: BLE001
+                log.exception("附加包的「%s」页建不出来", title)
         if self.wishes is not None:
             from ati.dev.wishes_page import WishesPage
 
@@ -1586,6 +1762,12 @@ class AtiApplication(QObject):
             builtin_part("情绪倾向", TENDENCIES,
                          "按「## 段名」分段：「平时」一直附上，其余（无聊、开心……）只在她真的是那种状态时附在「你现在的状态」后面。"
                          "写的是倾向，做不做由她决定。要开放「感受自己的情绪」才附。"),
+            *(
+                # 附加包自带的提示词：原文跟着附加包走，用户改了的照样存在 prompts/ 里
+                PromptPart(entry.title, entry.description, path=prompt_files.override_path(prompts, entry.name),
+                           label=label(prompt_files.override_path(prompts, entry.name)), builtin=entry.builtin)
+                for entry in self.addons.prompts
+            ),
             builtin_part("记忆整理", MEMORY_EXTRACTION, "空闲时整理长期记忆，单独发送（后面由程序附上输出格式）。"),
             builtin_part("经验总结", REFLECTION_PROMPT, "空闲时总结经验，单独发送（后面由程序附上输出格式）。"),
             builtin_part("写日记", DIARY, "每天睡一觉时写日记、周记、章节，单独发送：前面是核心人格，后面由程序附上输出格式。"),
@@ -1622,6 +1804,7 @@ class AtiApplication(QObject):
         if self.emotion is not None:
             self.emotion.tendencies = self._read_tendencies(character)
         self.plain_talk_text = self._read_plain_talk_prompt()
+        self.addons.prompts_reloaded(character)
         log.info("提示词和角色资料已重新读取（资料库 %d 条）", len(self.recollection.lore))
         return None
 
@@ -1650,7 +1833,7 @@ class AtiApplication(QObject):
         if not rows:
             return
         ended = time.strftime("%m-%d %H:%M", time.localtime(rows[-1]["at"]))
-        self.body.show_chat_history(rows, ended)
+        self.body.show_chat_history(as_shown_in_window(rows), ended)
         log.info("窗口里放回了之前的 %d 条聊天记录", len(rows))
 
     def _restore_window_layout(self) -> bool:
@@ -1728,6 +1911,8 @@ class AtiApplication(QObject):
             self.body.show_notice(MOCK_NOTICE)
         if self.memory_notice:
             self.body.show_notice(self.memory_notice)
+        for problem in self.addons.problems:
+            self.body.show_notice(f"[附加包] {problem}")
         if self.first_run and self.character_id == EXAMPLE_PERSONA:
             # 第一次使用、用的又是自带的示例：告诉用户在哪里换成自己的角色
             self.body.show_notice(FIRST_RUN_NOTICE.format(name=self.naming.name))
@@ -1753,7 +1938,20 @@ class AtiApplication(QObject):
         )
         if self.settings.app.environment.idle_detection:
             self.idle_monitor.start()
-        self.events.publish(Event(APP_STARTED))
+        if self.slumber is not None:
+            # 上一次是睡着的时候关掉的：没到时间就接着睡；已经过了时间就算自己醒了
+            self._resuming_slumber = True
+            try:
+                self.slumber.resume()
+            finally:
+                self._resuming_slumber = False
+            self._on_slumber_changed()
+        started: tuple[str, ...] = ()
+        gap = self.emotion.startup_gap if self.emotion is not None else None
+        if gap is not None and gap >= 3600:
+            # 只说事实：程序关了多久。她怎么想、说不说，由她自己决定
+            started = (EVENT_DESCRIPTIONS[APP_STARTED], f"程序上一次是{span_text(gap)}前关的，这段时间一直没开着。")
+        self.events.publish(Event(APP_STARTED, started))
         if self.reminders is not None:
             # 到了日子的事：和启动这一次一起告诉她（启动时不醒，就很快单独叫醒一次）
             self.reminders.check()
@@ -1808,6 +2006,7 @@ class AtiApplication(QObject):
         self.runner.shutdown()
         # 弹出来挡着屏幕时退出：先放回原来的大小和位置，下次打开不会是那么大
         self.pop_out_stage.go_back_now()
+        self.addons.shutdown()
         self._close_memory()
         if self.model_page is not None:
             self.model_page.shutdown()
@@ -1857,6 +2056,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="这一次运行不自主唤醒（只在收到你的消息时调用模型）。保存的设置不变",
     )
     parser.add_argument(
+        "--no-addons",
+        action="store_true",
+        help="这一次运行不装任何附加包（addons 文件夹里的东西原样放着）",
+    )
+    parser.add_argument(
         "--autostart",
         action="store_true",
         help="开机自动启动时由系统加上（只用来在日志里注明是开机启动的）",
@@ -1874,10 +2078,11 @@ def configure_qt_application(qt_app: QApplication, settings: Settings) -> None:
     qt_app.setApplicationVersion(__version__)
     # 程序可以只留在托盘里运行，所以最后一个窗口关闭时不自动退出
     qt_app.setQuitOnLastWindowClosed(False)
-    # 让系统标题栏和菜单使用深色，与黑色窗口一致（Qt 6.8 起支持）
-    style_hints = qt_app.styleHints()
-    if hasattr(style_hints, "setColorScheme"):
-        style_hints.setColorScheme(Qt.ColorScheme.Dark)
+    # 「设置」、菜单这些窗口的颜色（Qt 6.8 起支持）：默认深色，与黑色窗口一致；
+    # 用户在「设置」窗口最下面选了亮色就用亮色（1.16.1，见 dev/theme.py）
+    from ati.dev.theme import apply_theme
+
+    apply_theme(qt_app, InterfaceStore(settings.data_dir).apply(settings.app.interface).theme)
 
 
 def _run_model_check(settings: Settings, provider_name: str | None) -> int:
@@ -1979,6 +2184,7 @@ def run(argv: Sequence[str] | None = None, root: Path | str | None = None) -> in
             fallback_to_mock=args.model_config,
             autonomy=not args.no_autonomy,
             first_run=bool(copied),
+            addon_dirs=() if args.no_addons else default_addon_dirs(settings.root, program_dir()),
         )
     except LLMProviderError as exc:
         log.error("模型后端创建失败：%s", exc)

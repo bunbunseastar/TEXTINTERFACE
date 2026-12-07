@@ -18,7 +18,7 @@ always_on_top = false
 # 点击关闭按钮时隐藏到系统托盘而不是退出。退出请用托盘菜单的「退出」
 close_to_tray = true
 animation_ms = 400            # 她移动窗口、调整大小时的动画时长（毫秒）。0 表示直接跳到目标位置
-history_on_start = 100        # 启动时恢复的文字条数、图片张数各自的上限（需长期记忆）；0 表示都不放回
+history_on_start = 100        # 启动时放回窗口的话最多几条（需长期记忆），照当时的顺序、字号、颜色；这些话中间的图、选项一起放回，不占名额。0 表示不放回
 remember_layout = true        # 退出时记下窗口的位置、大小和她的字号，下次启动时恢复。false 表示每次都按上面的 width、height 和 [appearance] 的 font_size
 
 [appearance]
@@ -197,6 +197,19 @@ pressure_half_life = 20.0 # 被按的地方压感减半要几秒
 dizzy_half_life = 40.0    # 被晃的晕减半要几秒
 glide_max_px = 400        # 甩出去最多滑多远（像素）
 drag_weight = 0.35        # 拖着的分量：0 跟手，越大越沉（最多 0.8）
+
+[rest]
+# 她自己去睡觉（1.15.0）。什么时候睡、睡多久由她自己说，这里只管范围和叫醒的难易。
+min_minutes = 10            # 一次最短睡几分钟（她说得更短就按这个）
+max_hours = 10              # 一次最长睡几小时（她说得更长就按这个）
+disturbances_light = 2      # 刚睡下或快睡够（睡得浅）：晃、连点、按住、拖窗口几次会醒
+disturbances = 3            # 平时：几次会醒
+disturbances_deep = 4       # 困意还很重（睡得沉）：几次会醒
+disturb_window_seconds = 180  # 上面的「几次」要在多少秒里连着来才算
+
+[interface]
+# 「设置」、菜单这些窗口的颜色（1.16.1）。她自己的窗口不受影响（那是上面的 [appearance]）。
+theme = "dark"              # dark 深色（原来的） / light 亮色（白底橙色）。「设置」窗口最下面也能选
 
 [logging]
 level = "INFO"            # DEBUG / INFO / WARNING / ERROR / CRITICAL

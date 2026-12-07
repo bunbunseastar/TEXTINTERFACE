@@ -15,6 +15,7 @@ This guide covers everything you need to install, configure and live with ATI. T
 - [Web access](#web-access)
 - [Self-directed learning](#self-directed-learning)
 - [Emotions](#emotions)
+- [Loneliness and sleep (1.15)](#loneliness-and-sleep-115)
 - [Body language and wishes](#body-language-and-wishes)
 - [Newer features (1.12–1.14)](#newer-features-112114)
 - [Safety model](#safety-model)
@@ -88,7 +89,7 @@ The built-in rules (how to speak, how to act, memory consolidation) are separate
 | Level | Adds |
 | --- | --- |
 | L0 Text | type text, write a block of text |
-| L1 Own experience | wait, remember, recall, finish a task, choose when to wake next, feel her own emotions |
+| L1 Own experience | wait, remember, recall, finish a task, choose when to wake next, feel her own emotions, go to sleep |
 | L2 Text expression | font size, text colour, clear the window, shout a line in huge letters |
 | L3 Window body | resize, move, opacity, minimise, restore, show, hide, wiggle or jump, pop out in front of the screen |
 | L4 Perception | observe her window, know the time, know whether someone is at the computer (idle time only, never keystrokes) |
@@ -173,6 +174,12 @@ Since 1.11.0 the window can also be used playfully:
 Whether and when to do any of this is her decision. The program tells her, as tendencies and never as lines, what people often feel like doing in her current state (bored: make some noise, enlarge the window, pop out; happy: draw, brighter colours …). These come from the built-in prompt 「情绪倾向」 (tendencies), which you can edit in 「设置」→「提示词」, and are attached only when she is actually in that state.
 
 **Wishes** (`want`): she can ask you for something. It goes into 「设置」→「她想要的」 (Settings → Her wishes) and gets a folder `workspace\<persona>\收到的\<number> <item>` in the data folder. Put a file into that folder to give it to her: the program notices (also after a restart), wakes her and tells her the file name, type and size. To refuse, select the wish and click 「不给…」 (decline), optionally with a reason; she is told as well. Since 1.12.0 she can open what you give her with `read_file` once you grant the L7 computer capability.
+
+## Loneliness and sleep (1.15)
+
+A tenth feeling, **loneliness**, rises when nobody has paid attention to her for 45 minutes and she has nothing to do (boredom 40 or more). If you are at the computer and ignore her it rises quickly and brings sadness, then a little anger; if you are away (or the program cannot tell) it only creeps up. Presence comes solely from the L4 capability "know whether someone is at the computer" (time since the last key or mouse input). After the program has been closed for 8 hours, 20 hours, 3 days or 7 days she starts lonelier and sadder, and is told how long it was. The built-in tendencies (`tendencies.md`) now have sixteen sections, including "ignored", "very angry", "long time no see", "just woke up" and "woken too early"; they describe tendencies in tone and window behaviour, never lines. When she is very angry she may hide her window; if you reopen it she is told and may hide again, but after you reopen it three times in a row she must wait 30 minutes.
+
+**Sleep.** Drowsiness (0–100, 50 is neutral) rises by 4 per waking hour and falls by 35 per sleeping hour, so she recovers far faster than a person. With the L1 capability 「自己去睡觉」 (go to sleep; click 「允许新动作」 on the Capabilities page first, then tick it) she can use `go_to_sleep`; when and for how long is her own decision (10 minutes to 10 hours by default, `[rest]` in `config/app.toml`). While asleep the title bar shows 「· 睡着了」, she never wakes on her own, no model is called, and your messages are kept until she wakes. To wake her, shake, repeatedly click, press or drag the window two to four times within three minutes (depending on how deeply she sleeps); the tray entry 「叫醒她」 and the button on the emotions page always wake her; her own alarm wakes her; otherwise she wakes at the time she chose. On waking she is told the facts and decides herself whether to go back to sleep. Pause, quit and "stop current action" work as usual while she sleeps.
 
 ## Newer features (1.12–1.14)
 

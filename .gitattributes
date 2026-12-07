@@ -6,3 +6,5 @@
 *.png binary
 *.ico binary
 *.sqlite3 binary
+# PowerShell 5.1 脚本：CRLF 换行（文件开头带 BOM，见 tools/addon_installer/README.md）。
+*.ps1 text eol=crlf

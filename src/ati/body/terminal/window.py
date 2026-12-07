@@ -31,6 +31,9 @@ from ati.core.events import WINDOW_DRAGGING
 from ati.settings.manager import AppearanceSection, MotionSection, WindowSection
 
 PAUSED_SUFFIX = " · 已暂停"
+#: 她藏起来、用户又打开：相邻两次不超过这么久算「连着」（只影响告诉她的那句话；能不能再藏看 permissions.toml）
+HIDE_STREAK_SECONDS = 30 * 60.0
+ASLEEP_SUFFIX = " · 睡着了"
 
 #: 程序或角色改变窗口之后，这么长时间内的变化不算用户的操作
 PROGRAMMATIC_GRACE_SECONDS = 0.8
@@ -103,6 +106,7 @@ class TerminalWindow(QWidget):
         #: 标题栏深色配色是否生效（取决于操作系统是否支持）
         self.title_bar_styled = False
         self._paused = False
+        self._asleep = False
         self._force_close = False
         #: 关闭按钮是否改为隐藏到托盘。只有托盘图标真的可用时才由程序打开。
         self.close_to_tray = False
@@ -114,6 +118,9 @@ class TerminalWindow(QWidget):
         self.her_pin: bool | None = None
         #: 用户连着把她改的置顶改回去的时间（time.monotonic()）。用户改了不是她改的那种，就清空（1.12.6）
         self.pin_reversals: list[float] = []
+        #: 窗口是她自己藏起来的（hide_window）；用户把她藏起来的窗口重新打开的时间（time.time()），1.15.0
+        self.hidden_by_her = False
+        self.hide_reversals: list[float] = []
         #: 在这个时间（time.monotonic()）之前发生的窗口变化是程序或角色造成的
         self._programmatic_until = 0.0
         #: 窗口静止时的位置和大小（用来说明用户把窗口从哪儿拖到哪儿、从多大调成了多大）
@@ -219,7 +226,17 @@ class TerminalWindow(QWidget):
     def set_paused_indicator(self, paused: bool) -> None:
         """在标题栏上标出暂停状态。"""
         self._paused = paused
-        self.setWindowTitle(self._base_title + (PAUSED_SUFFIX if paused else ""))
+        self._update_title()
+
+    def set_asleep_indicator(self, asleep: bool) -> None:
+        """在标题栏上标出她睡着了（1.15.0）：用户看得到为什么不回话。"""
+        self._asleep = asleep
+        self._update_title()
+
+    def _update_title(self) -> None:
+        self.setWindowTitle(
+            self._base_title + (ASLEEP_SUFFIX if self._asleep else "") + (PAUSED_SUFFIX if self._paused else "")
+        )
 
     # ---- 右键菜单 ----
 
@@ -271,6 +288,21 @@ class TerminalWindow(QWidget):
     def report_reshown(self) -> None:
         """用户把关闭（隐藏）到托盘的窗口重新打开了。"""
         self.user_window_event.emit(WINDOW_RESTORED, ("用户之前关闭了窗口，刚刚把它重新打开了。",))
+
+    def report_reopened_after_her_hide(self) -> None:
+        """她自己把窗口藏起来了，用户把它重新打开了（1.15.0）。"""
+        self.hide_reversals.append(time.time())
+        del self.hide_reversals[:-20]
+        detail = "你之前把窗口藏起来了，用户刚刚把它重新打开了。"
+        # 连着几次：从这一次往前数，相邻两次不超过半小时
+        streak, later = 0, self.hide_reversals[-1]
+        for at in reversed(self.hide_reversals):
+            if later - at > HIDE_STREAK_SECONDS:
+                break
+            streak, later = streak + 1, at
+        if streak > 1:
+            detail += f"（连着第 {streak} 次）"
+        self.user_window_event.emit(WINDOW_RESTORED, (detail,))
 
     def _sample(self) -> Sample:
         return Sample(time.monotonic(), self.x(), self.y(), self.width(), self.height())
@@ -499,6 +531,7 @@ class TerminalWindow(QWidget):
             # 用户点了关闭按钮：只隐藏窗口，程序留在托盘。退出由托盘菜单负责。
             event.ignore()
             self.hidden_by_user = True
+            self.hidden_by_her = False
             self.hide()
             self.hidden_to_tray.emit()
             return

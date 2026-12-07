@@ -7,7 +7,7 @@ from __future__ import annotations
 from PySide6.QtGui import QIcon
 
 from ati.body.base import Body, BodySignals, BodyState, InteractionSurface, WindowController
-from ati.body.picture import history_picture
+from ati.body.picture import MAX_PICTURE_PIXELS, history_picture
 from ati.body.terminal.display import CHARACTER, NOTICE, USER
 from ati.body.terminal.interaction import TerminalInteraction
 from ati.body.terminal.typing_engine import TypingEngine
@@ -88,6 +88,9 @@ class TerminalBody(Body):
     def set_text_color(self, color: str) -> None:
         self.window.display.set_character_color(color)
 
+    def show_asleep(self, asleep: bool) -> None:
+        self.window.set_asleep_indicator(asleep)
+
     def set_paused(self, paused: bool) -> None:
         if paused == self.engine.is_paused:
             return
@@ -127,31 +130,49 @@ class TerminalBody(Body):
                                 for at, role, text, complete in entries], ended)
 
     def show_chat_history(self, entries: list[dict], ended: str) -> None:
-        """直接还原只读的文字和图片，不启动互动，也不触发模型。"""
+        """照当时的样子放回只读的记录，不启动互动，也不触发模型。entries 是 MemoryStore.recent_window_history 的写法：
+        她的话用当时的字号和颜色（没记下来的用设置里默认的），图按当时的字号画，选项是点过以后的样子
+        （chosen：点了第几个）；用户的话有 shown 时显示 shown（点选项、点图时窗口里显示的那句）。
+        放完以后她现在的字号和颜色不变。"""
         display = self.window.display
         gap = display.blank_line_after_seconds
         previous: float | None = None
         for index, entry in enumerate(entries, 1):
+            kind = entry["kind"]
+            if kind not in ("message", "picture", "choices"):
+                continue
             at = entry["at"]
-            if previous is not None and gap > 0 and at - previous >= gap:
-                display.add_blank_line()
-            previous = at
-            if entry["kind"] == "picture":
-                image = history_picture(entry, max(4, round(display.character_font_size * 0.75)))
-                if image is None:
-                    display.append_entry("[图片记录无法读取]", NOTICE)
+            with display.as_before(entry.get("font_size"), entry.get("color")):
+                if previous is not None and gap > 0 and at - previous >= gap:
+                    display.add_blank_line()
+                previous = at
+                if kind == "picture":
+                    image = history_picture(entry, self._picture_cell(entry.get("font_size")), self._picture_room())
+                    if image is None:
+                        display.append_entry("[图片记录无法读取]", NOTICE)
+                    else:
+                        # 历史图片用负编号，避免本次新画的图覆盖同名文档资源。
+                        display.append_picture(-index, image, clickable=False, label=entry["label"])
+                elif kind == "choices":
+                    display.append_closed_choices([str(option) for option in entry["options"]], entry.get("chosen"))
+                elif entry["role"] == "user":
+                    display.append_entry(format_user_echo(entry.get("shown") or entry["text"]), USER)
                 else:
-                    # 历史图片用负编号，避免本次新画的图覆盖同名文档资源。
-                    display.append_picture(-index, image, clickable=False, label=entry["label"])
-            elif entry["role"] == "user":
-                display.append_entry(format_user_echo(entry["text"]), USER)
-            else:
-                display.append_entry(entry["text"], CHARACTER)
-                if not entry["complete"]:
-                    display.append_note(HISTORY_CUT_MARK)
+                    display.append_entry(entry["text"], CHARACTER)
+                    if not entry["complete"]:
+                        display.append_note(HISTORY_CUT_MARK)
         if entries:
             display.append_entry(HISTORY_END_NOTICE.format(ended=ended), NOTICE)
             display.add_blank_line()
+
+    def _picture_cell(self, font_size: object) -> int:
+        """图的一格多大：和画的时候一样，跟着她当时的字号。"""
+        sized = isinstance(font_size, (int, float)) and not isinstance(font_size, bool) and font_size > 0
+        return max(4, round((font_size if sized else self.window.display.default_font_size()) * 0.75))
+
+    def _picture_room(self) -> int:
+        """图的最长边：和画的时候一样，不超过 MAX_PICTURE_PIXELS，也不超过窗口里能放下的宽度。"""
+        return max(64, min(MAX_PICTURE_PIXELS, self.window.display.viewport().width() - 24))
 
     def _on_user_submitted(self, text: str) -> None:
         # 用户的输入立即显示，不排在角色尚未输出完的文字后面

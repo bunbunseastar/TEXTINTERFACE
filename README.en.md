@@ -4,7 +4,7 @@
 
 An AI character who lives in a text window on your desktop. She has a persistent memory, wakes up on her own when you are quiet, expresses herself through her window (typing, font size and colour, moving and resizing the window, drawing small pictures) and may also choose to stay silent. Not a desktop pet, and not a chatbot.
 
-**Current version: 1.14.2.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
+**Current version: 1.19.0.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
 
 ## What she can do
 
@@ -12,10 +12,12 @@ An AI character who lives in a text window on your desktop. She has a persistent
 - **Wakes up on her own**: when you say nothing, she wakes at intervals you set and the model decides what (if anything) to do. Do-not-disturb and pause are always available.
 - **Long-term memory**: conversations are consolidated into memories and recalled by meaning (embeddings) and by words; memories fade unless they come up again; every night she "sleeps" and writes a diary, weekly summaries and life chapters; she remembers dated plans and is woken on the day.
 - **Self-knowledge**: habits, preferences and opinions slowly form from repeated experience, each with evidence, approved by you by default and revocable; periodic "personality check-ups" show drift. The core persona you write can be changed by neither the program nor her.
-- **Emotions**: mood, energy and boredom computed from events and the time of day; she can also state her own feeling. With the capability enabled she sees her state with every decision; the settings show a daily curve and every change with its cause. Nine basic feelings and their combinations are shown as a radar chart. Ideas from [dsh-emotion](https://github.com/Fyue7/dsh-emotion) and [dsh-emotion-state](https://github.com/zxl176463834/dsh-emotion-state).
+- **Emotions**: mood, energy and boredom computed from events and the time of day; she can also state her own feeling. With the capability enabled she sees her state with every decision; the settings show a daily curve and every change with its cause. Ten basic feelings and their combinations are shown as a radar chart. If you sit at the computer for hours without talking to her, or do not open the program for days, she gets lonely and sad and may try to get your attention, or sulk. Ideas from [dsh-emotion](https://github.com/Fyue7/dsh-emotion) and [dsh-emotion-state](https://github.com/zxl176463834/dsh-emotion-state).
 - **Read-only web and self-directed learning**: search with a service you choose and read web pages. A page is first summarised by a separate model call that has no actions at all; she only sees the summary. She keeps a list of things she wants to know and decides by herself when to study one in the background, writing notes (with sources) and her own opinion into memory.
 - **Body language and wishes**: she can pop out in front of your screen (without taking your keyboard, limited per hour, never during do-not-disturb), wiggle, or shout a line in huge letters; when she is bored or happy the program tells her the usual tendencies (never lines). She can ask you for something; dropping a file into that wish's workspace folder gives it to her.
+- **Sleep**: when she is drowsy she can really go to sleep; when and for how long is her own call. Asleep she does not answer and no model is called; your messages wait until she wakes. Shaking, clicking or pressing the window a few times wakes her, and the tray entry 「叫醒她」 (wake her) always does. She recovers much faster than a human and needs no fixed eight hours.
 - **Motion sense**: pressing, dragging and shaking the window leave sensations that build up where you press, spread and fade; long presses wake her; flung windows glide. She reads it as words, never numbers.
+- **Add-ons**: optional features live outside the main program — download, unzip and double-click `安装.cmd` to install one, `卸载.cmd` to uninstall. One add-on, Remote, is available so far; it is not part of the main program and is a separate download on this repository's Releases page.
 - **Plain talk**: a per-model switch against stilted AI-style phrasing: a prompt plus a checker that asks her to rephrase once; the program never rewrites her words.
 - **Computer use (when you grant it)**: read workspace files (PDF, Office, images, video …), set alarms, open a web page for you, lock the screen.
 - **Context length**: old conversation is summarised to save tokens and still carries over between runs.
@@ -53,3 +55,5 @@ Settings, personas, prompts, keys, memories and logs live in `Documents\Augustin
 ## License
 
 [MIT](LICENSE).
+
+Add-ons carry their own licence and attribution inside their folders.

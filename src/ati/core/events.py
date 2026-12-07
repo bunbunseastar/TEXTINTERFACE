@@ -51,6 +51,8 @@ LEARNING_FINISHED = "learning_finished"
 WISH_ANSWERED = "wish_answered"
 #: 她定的闹钟响了，或者到的时候程序没开着、错过了（P17）
 ALARM_RANG = "alarm_rang"
+#: 她睡醒了（1.15.0，见 ati.emotion.slumber）：到时间自己醒、被用户弄醒、被闹钟叫醒
+WOKE_UP = "woke_up"
 #: 用户给角色开放了新的能力
 CAPABILITY_UNLOCKED = "capability_unlocked"
 #: 用户收回了角色的能力
@@ -77,6 +79,7 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     LEARNING_FINISHED: "你在后台的一次学习结束了。学到的东西已经记进长期记忆；要不要说、什么时候说，由你决定。",
     WISH_ANSWERED: "你想要的东西有了回音。",
     ALARM_RANG: "你定的闹钟到时间了。说不说、说什么，由你决定。",
+    WOKE_UP: "你刚才睡着了，现在醒了。接着睡还是起来、说不说话，由你决定。",
     CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
     APP_SHUTDOWN: "程序准备退出。",
@@ -85,16 +88,19 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
 #: 由用户操作窗口引起的事件
 WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WINDOW_MOVED, WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_PINNED, WINDOW_PRESSED, WINDOW_DRAGGING})
 #: 周围发生的、要告诉角色的事：等一会儿合并成一次唤醒；赶上用户消息时一并告诉她
-OBSERVED_EVENTS = WINDOW_EVENTS | {
+#: （附加包登记的事件也会加进来，见下面的 register_observed，所以它是可以加东西的集合）
+OBSERVED_EVENTS: set[str] = set(WINDOW_EVENTS) | {
     USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED, ALARM_RANG,
+    WOKE_UP,
 }
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
 QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED})
 #: 只记录、不唤醒角色的事件
 RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
 #: 多个事件合并成一次唤醒时，用哪一个作为这次唤醒的类型（排在前面的优先）
-WAKE_PRIORITY = (
+WAKE_PRIORITY: list[str] = [
     APP_STARTED,
+    WOKE_UP,
     ALARM_RANG,
     TASK_DUE,
     LEARNING_FINISHED,
@@ -110,7 +116,39 @@ WAKE_PRIORITY = (
     USER_RETURNED,
     CAPABILITY_REVOKED,
     SCHEDULED_WAKE,
-)
+]
+
+
+@dataclass(frozen=True)
+class ExtraEvent:
+    """附加包登记的、要她知道的一种事件（见 ati/addons.py）。"""
+
+    type: str
+    #: 给模型看的事件说明
+    description: str
+    #: 为它唤醒她时，「这次为什么醒」那一句
+    reason: str
+    #: 她睡着时发生的就算了，不留到醒来再说
+    lost_when_asleep: bool = False
+
+
+#: 附加包登记的事件：类型 -> ExtraEvent
+EXTRA_EVENTS: dict[str, ExtraEvent] = {}
+
+
+def register_observed(type: str, description: str, *, reason: str, lost_when_asleep: bool = False) -> None:
+    """登记一种「周围发生的、要告诉角色的事」（附加包用）。和窗口事件一样：等一会儿合并成一次唤醒，
+    赶上用户消息时一并告诉她；暂停、勿扰、睡着时不会为它调用模型。
+
+    几个事件合成一次唤醒时，它排在「想要的东西有了回音」后面、「开放了新能力」前面。
+    同一个类型登记第二次只是换说明；主程序自己的事件类型不能拿来登记。"""
+    if type in EVENT_DESCRIPTIONS and type not in EXTRA_EVENTS:
+        raise ValueError(f"事件类型 {type} 是主程序自己的，不能登记")
+    EXTRA_EVENTS[type] = ExtraEvent(type, description, reason, lost_when_asleep)
+    EVENT_DESCRIPTIONS[type] = description
+    OBSERVED_EVENTS.add(type)
+    if type not in WAKE_PRIORITY:
+        WAKE_PRIORITY.insert(WAKE_PRIORITY.index(CAPABILITY_UNLOCKED), type)
 
 
 @dataclass(frozen=True)

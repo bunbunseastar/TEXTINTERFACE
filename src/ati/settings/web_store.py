@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from ati.settings.manager import (
     AgentSection,
     ComputerSection,
+    InterfaceSection,
     LearningSection,
     MotionSection,
     PlainTalkSection,
@@ -123,6 +124,14 @@ class PlainTalkStore(SectionStore):
     FILENAME = "plain_talk.json"
     SECTION = PlainTalkSection
     LABEL = "去 AI 腔设置"
+
+
+class InterfaceStore(SectionStore):
+    """data/interface.json：「设置」窗口最下面选的界面颜色。1.16.1。"""
+
+    FILENAME = "interface.json"
+    SECTION = InterfaceSection
+    LABEL = "界面颜色"
 
 
 class MotionStore(SectionStore):

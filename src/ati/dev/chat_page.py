@@ -71,6 +71,11 @@ def describe_window_action(action: str, params: dict) -> str:
         return f"弹出来挡住屏幕（{mode}" + (f"，{seconds:g} 秒）" if isinstance(seconds, (int, float)) else "，一直挡着）")
     if action == "pop_back":
         return "从弹出来的样子回去了" if result.get("went_back", True) else ""
+    if action == "go_to_sleep":
+        if result.get("already_asleep"):
+            return ""
+        until = result.get("until")
+        return f"去睡了（打算睡到 {until}）" if isinstance(until, str) and until else "去睡了"
     if action == "pin_window":
         if result.get("changed") is False:
             return ""

@@ -10,6 +10,8 @@
 - 检查每日自主调用次数。次数记在 data/autonomy.json，重新启动不会清零，第二天自动重置。
 - 遵守用户的控制：暂停、关闭自主活动、免打扰期间都不会自主唤醒；
   用户关闭（隐藏）窗口后也不会自主唤醒，直到用户重新打开窗口。
+- 她自己去睡了（1.15.0，见 ati.emotion.slumber）：睡着的时候不自主唤醒；这期间电脑前有人回来、窗口被动了，
+  她不知道，不留着等她醒来再说；到了日子的事、学完了、东西给了这些留着，醒来一并告诉她。
 
 用户的消息不经过调度器，随时都会唤醒角色（暂停时除外）。
 
@@ -37,10 +39,12 @@ from ati.core.events import (
     WINDOW_EVENTS,
     USER_RETURNED,
     CAPABILITY_UNLOCKED,
+    WOKE_UP,
     TASK_DUE,
     LEARNING_FINISHED,
     WISH_ANSWERED,
     ALARM_RANG,
+    EXTRA_EVENTS,
     Event,
     EventBus,
 )
@@ -61,6 +65,7 @@ BLOCK_DISABLED = "自主活动已关闭"
 BLOCK_DND = "免打扰中"
 BLOCK_BUDGET = "今天的自主调用次数已经用完"
 BLOCK_HIDDEN = "窗口被用户关闭了"
+BLOCK_ASLEEP = "她睡着了"
 
 #: 这些失败不是「自主唤醒出了问题」，不应该让间隔加倍
 #: 用了 recall 这类「结果要尽快告诉角色」的动作之后，隔几秒再醒来一次
@@ -139,9 +144,11 @@ class Scheduler(QObject):
         follow_up_actions: frozenset[str] = frozenset(),
         chain_actions: frozenset[str] = frozenset(),
         can_schedule: Callable[[], bool] = lambda: True,
+        asleep: Callable[[], bool] = lambda: False,
         parent: QObject | None = None,
     ) -> None:
         """settings：实际生效的设置；base_settings：只来自 app.toml 的设置（保存时用来比较）。
+        asleep：她是不是自己去睡了、还没醒（1.15.0）。睡着时不自主唤醒。
         follow_up_actions：执行成功之后要很快再醒来一次、把结果告诉角色的动作（例如 recall）。
         chain_actions：其中可以连着这样醒来的（最多 MAX_FOLLOW_UP_CHAIN 次，例如上网）。"""
         super().__init__(parent)
@@ -151,6 +158,7 @@ class Scheduler(QObject):
         self._follow_up_chain = 0
         #: 「安排下次醒来的时间」这项能力有没有开放（没有时不采用 next_wake_seconds）
         self._can_schedule = can_schedule
+        self.asleep = asleep
         self._body = body
         self._settings = settings
         self._base_settings = base_settings or settings
@@ -213,6 +221,8 @@ class Scheduler(QObject):
             return BLOCK_CLOSED
         if self._body.is_paused:
             return BLOCK_PAUSED
+        if self.asleep():
+            return BLOCK_ASLEEP
         if not self._settings.enabled:
             return BLOCK_DISABLED
         if self._dnd_active():
@@ -337,6 +347,21 @@ class Scheduler(QObject):
             log.info("没有立即唤醒：%s", reason)
             return False
         self._fire((Event(SCHEDULED_WAKE, (note,)),))
+        return True
+
+    def wake_from_sleep(self, event: Event) -> bool:
+        """她睡醒了（1.15.0）：把这件事告诉她。能自主唤醒就马上唤醒一次（连同睡着时攒下的事），返回 True；
+        现在不能（暂停、自主活动关了、免打扰、次数用完、窗口被用户关了）就留着，下一次事件时一并告诉她。"""
+        if self._closed:
+            return False
+        reason = self.blocked_reason()
+        if reason is not None:
+            log.info("她睡醒了，但现在不单独唤醒：%s", reason)
+            self._pending.append(event)
+            if self._settings.enabled and not self._timer.isActive() and not self._body.is_paused:
+                self._schedule(self._settings.default_wake_seconds, "你睡醒之后的第一次唤醒。")
+            return False
+        self._fire((event, *self._pending))
         return True
 
     def stop(self) -> None:
@@ -472,7 +497,9 @@ class Scheduler(QObject):
             return
         self._next_wake_at = earliest
         types = {event.type for event in self._pending}
-        if ALARM_RANG in types:
+        if WOKE_UP in types:
+            self._next_reason = "你睡醒了。"
+        elif ALARM_RANG in types:
             self._next_reason = "你定的闹钟到时间了。"
         elif TASK_DUE in types:
             self._next_reason = "到了你记着的某件事的日子。"
@@ -480,6 +507,8 @@ class Scheduler(QObject):
             self._next_reason = "你在后台的一次学习结束了。"
         elif WISH_ANSWERED in types:
             self._next_reason = "你想要的东西有了回音。"
+        elif extra := next((item for kind, item in EXTRA_EVENTS.items() if kind in types), None):
+            self._next_reason = extra.reason  # 附加包登记的事件（见 ati/addons.py）
         elif CAPABILITY_UNLOCKED in types:
             self._next_reason = "用户给你开放了新的能力。"
         elif USER_RETURNED in types and not types & WINDOW_EVENTS:
@@ -539,6 +568,11 @@ class Scheduler(QObject):
                 self._schedule(self._settings.default_wake_seconds, "程序启动后的第一次唤醒。")
             return
         if event.type in OBSERVED_EVENTS:
+            extra = EXTRA_EVENTS.get(event.type)
+            if self.asleep() and (
+                event.type in WINDOW_EVENTS or event.type == USER_RETURNED or (extra is not None and extra.lost_when_asleep)
+            ):
+                return  # 她睡着了，不知道这些；不留到醒来再说
             self._pending.append(event)
             if event.type not in QUIET_OBSERVED_EVENTS and self.blocked_reason(ignore_hidden=True) is None:
                 self._pull_in_for_events()

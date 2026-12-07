@@ -127,3 +127,188 @@ def test_only_the_last_messages_are_shown(make_app, tmp_path, wait_until):  # no
     shown = display_text(make_app(settings))
     assert shown.startswith("> [测试] 二\n[测试] 回二\n[以上是")
     assert "[测试] 回一" not in shown
+
+
+# ---- 1.15.1：照当时的顺序、字号、颜色放回 ----
+
+
+def shown_pieces(app) -> list[tuple[str, str, float]]:
+    """窗口里每一段字：(文字, 颜色, 字号)。图是一个占位字符。没有单独设过字号的是 0。"""
+    pieces = []
+    block = app.body.window.display.document().begin()
+    while block.isValid():
+        iterator = block.begin()
+        while not iterator.atEnd():
+            fragment = iterator.fragment()
+            iterator += 1
+            if fragment.isValid() and fragment.text().strip():
+                fmt = fragment.charFormat()
+                pieces.append((fragment.text(), fmt.foreground().color().name(), fmt.fontPointSize()))
+        block = block.next()
+    return pieces
+
+
+def look_of(app, text: str) -> tuple[str, float]:
+    found = [(color, size) for piece, color, size in shown_pieces(app) if text in piece]
+    assert len(found) == 1, (text, found)
+    return found[0]
+
+
+def with_history_limit(settings, limit: int):
+    window = settings.app.window.model_copy(update={"history_on_start": limit})
+    return dataclasses.replace(settings, app=settings.app.model_copy(update={"window": window}))
+
+
+PICTURE_MARK = chr(0xFFFC)
+#: 这几项测试里她还能画图、给选项、喊一句
+WITH_EVERYTHING = WITH_MEMORY.model_copy(
+    update={"actions": {**WITH_MEMORY.actions, "draw_picture": True, "offer_choices": True, "shout": True}}
+)
+
+
+def test_reopening_keeps_each_line_in_the_color_and_size_it_had(make_app, tmp_path, wait_until):  # noqa: F811
+    settings = make_settings(tmp_path, permissions=WITH_EVERYTHING)
+    first = make_app(settings)
+    first.runner.set_provider(ScriptedProvider(
+        decision(
+            say("[测试] 原来的样子"), act("set_text_color", color="#ff8800"), say("[测试] 橙色的"),
+            act("set_font_size", size=22), say("[测试] 橙色大字"),
+        ),
+        decision(
+            act("shout", text="[测试] 喊一句", size=40), say("[测试] 喊完了"),
+            act("set_text_color", color="#00aaff"), say("[测试] 最后是蓝的"),
+        ),
+    ))
+    send(first, "[测试] 一")
+    assert wait_until(lambda: len(first.conversation.finished_turns()) == 1 and settled(first))
+    send(first, "[测试] 二")
+    assert wait_until(lambda: len(first.conversation.finished_turns()) == 2 and settled(first))
+    appearance = first.settings.app.appearance
+    plain = (appearance.text_color.lower(), float(appearance.font_size))
+    user_look = look_of(first, "[测试] 一")
+    assert look_of(first, "[测试] 喊一句") == ("#ff8800", 40.0)  # 当时窗口里的样子
+    first.shutdown()
+
+    second = make_app(settings)
+    # 她现在还是上次最后的样子：蓝色、22 号（窗口记住了）
+    state = second.body.observe()
+    assert (state.text_color, state.font_size) == ("#00aaff", 22)
+    # 以前的每一句是当时的样子，不跟着变蓝
+    assert look_of(second, "[测试] 原来的样子") == plain
+    assert look_of(second, "[测试] 橙色的") == ("#ff8800", plain[1])
+    assert look_of(second, "[测试] 橙色大字") == ("#ff8800", 22.0)
+    assert look_of(second, "[测试] 喊一句") == ("#ff8800", 40.0)  # 喊的那句也放回来了
+    assert look_of(second, "[测试] 喊完了") == ("#ff8800", 22.0)
+    assert look_of(second, "[测试] 最后是蓝的") == ("#00aaff", 22.0)
+    assert look_of(second, "[测试] 一")[0] == user_look[0]
+    order = [piece for piece, _color, _size in shown_pieces(second)]
+    assert [text for text in order if text.startswith("[测试]")] == [
+        "[测试] 原来的样子", "[测试] 橙色的", "[测试] 橙色大字", "[测试] 喊一句", "[测试] 喊完了", "[测试] 最后是蓝的",
+    ]
+    # 放完以后她新说的话用她现在的样子
+    second.runner.set_provider(ScriptedProvider(decision(say("[测试] 新的一句"))))
+    send(second, "[测试] 三")
+    assert wait_until(lambda: len(second.conversation.finished_turns()) == 1 and settled(second))
+    assert look_of(second, "[测试] 新的一句") == ("#00aaff", 22.0)
+
+
+def test_old_pictures_do_not_pile_up_above_the_recent_chat(make_app, tmp_path, wait_until):  # noqa: F811
+    settings = with_history_limit(make_settings(tmp_path, permissions=WITH_EVERYTHING), 5)
+    first = make_app(settings)
+
+    def picture(label: str) -> dict:
+        return act("draw_picture", rows=["1.", ".1"], colors=["#fa283c"], label=label)
+
+    first.runner.set_provider(ScriptedProvider(
+        decision(say("[测试] 很早的话"), picture("早的图一"), picture("早的图二")),
+        decision(say("[测试] 回二前"), picture("中间的图"), say("[测试] 回二后")),
+        decision(say("[测试] 回三")),
+    ))
+    for number, text in enumerate(("[测试] 一", "[测试] 二", "[测试] 三"), 1):
+        send(first, text)
+        assert wait_until(lambda: len(first.conversation.finished_turns()) == number and settled(first))
+    first.shutdown()
+
+    second = make_app(settings)
+    items = second.memory_store.recent_window_history(5)
+    assert [item.get("text") or item["label"] for item in items] == [
+        "[测试] 二", "[测试] 回二前", "中间的图", "[测试] 回二后", "[测试] 三", "[测试] 回三",
+    ]
+    shown = display_text(second)
+    assert shown.count(PICTURE_MARK) == 1  # 更早的两张图不放回
+    assert shown.startswith("> [测试] 二")
+    assert shown.index("回二前") < shown.index(PICTURE_MARK) < shown.index("回二后") < shown.index("回三")
+    # 上限放宽：早的图回到它原来的位置，在「很早的话」后面
+    wide = second.memory_store.recent_window_history(100)
+    assert [item.get("text") or item["label"] for item in wide][:4] == ["[测试] 一", "[测试] 很早的话", "早的图一", "早的图二"]
+
+
+def test_history_cut_in_the_middle_of_a_round_keeps_looks_and_places(make_app, tmp_path, wait_until):  # noqa: F811
+    settings = make_settings(tmp_path, permissions=WITH_EVERYTHING)
+    first = make_app(settings)
+    first.runner.set_provider(ScriptedProvider(decision(
+        say("[测试] 甲"), act("set_text_color", color="#ff8800"), say("[测试] 乙"),
+        act("draw_picture", rows=["1"], colors=["#fa283c"], label="图"),
+        act("set_font_size", size=30), say("[测试] 丙"),
+    )))
+    send(first, "[测试] 问")
+    assert wait_until(lambda: len(first.conversation.finished_turns()) == 1 and settled(first))
+    store = first.memory_store
+
+    def brief(limit: int) -> list[tuple]:
+        return [
+            (item["kind"], item.get("text") or item.get("label"), item.get("color"), item.get("font_size"))
+            for item in store.recent_window_history(limit)
+        ]
+
+    default_size = first.settings.app.appearance.font_size
+    default_color = first.settings.app.appearance.text_color.lower()
+    assert brief(2) == [
+        ("message", "[测试] 乙", "#ff8800", default_size), ("picture", "图", None, default_size),
+        ("message", "[测试] 丙", "#ff8800", 30),
+    ]
+    # 只留最后一句时，它前面紧挨着的图还在（图不算在条数里），图的大小按画它那时候的字号
+    assert brief(1) == [("picture", "图", None, default_size), ("message", "[测试] 丙", "#ff8800", 30)]
+    assert brief(3)[0] == ("message", "[测试] 甲", default_color, default_size)
+    assert [row[1] for row in brief(4)] == ["[测试] 问", "[测试] 甲", "[测试] 乙", "图", "[测试] 丙"]
+
+
+def test_choices_come_back_closed_with_the_clicked_one_marked(make_app, tmp_path, wait_until):  # noqa: F811
+    from ati.core.agent import CHOICE_MESSAGE
+
+    settings = make_settings(tmp_path, permissions=WITH_EVERYTHING)
+    first = make_app(settings)
+    first.runner.set_provider(ScriptedProvider(
+        decision(say("[测试] 晚上吃什么"), act("offer_choices", options=["[测试] 火锅", "[测试] 面条"])),
+        decision(say("[测试] 好")),
+    ))
+    send(first, "[测试] 饿了")
+    assert wait_until(lambda: settled(first) and first.body.interaction.current is not None)
+    first.body.window.display.choice_clicked.emit(first.body.interaction.current.id, 1)
+    assert wait_until(lambda: len(first.conversation.finished_turns()) == 2 and settled(first))
+    live = {text: look_of(first, text)[0] for text in ("[ [测试] 火锅 ]", "[ [测试] 面条 ]")}
+    first.shutdown()
+
+    second = make_app(settings)
+    shown = display_text(second)
+    assert shown.index("晚上吃什么") < shown.index("[ [测试] 火锅 ]") < shown.index("> [测试] 面条") < shown.index("[测试] 好")
+    assert CHOICE_MESSAGE.format(option="[测试] 面条") not in shown  # 窗口里当时显示的是选项上的字
+    # 和点过以后的样子一样：点了的是用户文字的颜色，没点的灰
+    assert {text: look_of(second, text)[0] for text in live} == live
+    assert live["[ [测试] 火锅 ]"] != live["[ [测试] 面条 ]"]
+    assert second.body.interaction.current is None  # 放回来的不能点
+    document = second.body.window.display.document()
+    assert not document.find("[ [测试] 火锅 ]").charFormat().isAnchor()
+
+
+def test_with_no_words_at_all_the_latest_pictures_come_back(make_app, tmp_path):  # noqa: F811
+    from test_chat_history import act as record_action
+
+    settings = make_settings(tmp_path, permissions=WITH_EVERYTHING)
+    first = make_app(settings)
+    store = first.memory_store
+    for label in ("一", "二", "三"):
+        event = store.record_event("scheduled_wake")
+        record_action(store, event, time.time(), "draw_picture", {"rows": ["1"], "colors": ["#178bbe"], "label": label})
+    assert [item["label"] for item in store.recent_window_history(2)] == ["二", "三"]
+    assert [item["label"] for item in store.recent_window_history(10)] == ["一", "二", "三"]

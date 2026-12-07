@@ -11,6 +11,9 @@
 """
 from __future__ import annotations
 
+import math
+import time
+
 from ati.actions.executor import ActionContext, ActionDenied, ActionRejected, Completion
 from ati.actions.permissions import PermissionManager
 from ati.actions.registry import ActionRegistry, ActionSpec
@@ -19,6 +22,7 @@ from ati.actions.schemas import (
     CODE_NO_WAY_BACK,
     CODE_OUT_OF_RANGE,
     CODE_USER_CLOSED_WINDOW,
+    CODE_USER_REOPENED,
     AppendTextParams,
     BodyLimits,
     FontSizeData,
@@ -284,6 +288,18 @@ def restore(params: NoParams, ctx: ActionContext, completion: Completion) -> Non
     check()
 
 
+def streak_of(reversals: list[float], now: float, window: float) -> int:
+    """用户连着把她改的改回去了几次（置顶被改回去、藏起来的窗口被重新打开）：
+    从最近一次往前数，相邻两次（和最近一次到现在）都不超过 window 秒。"""
+    count, later = 0, now
+    for at in reversed(reversals):
+        if later - at > window:
+            break
+        count += 1
+        later = at
+    return count
+
+
 def show_window(params: NoParams, ctx: ActionContext, completion: Completion) -> None:
     controller = ctx.body.window_controller
     before = controller.state()
@@ -310,6 +326,19 @@ def hide_window(params: NoParams, ctx: ActionContext, completion: Completion) ->
             CODE_NO_WAY_BACK,
             "没有可用的托盘图标：隐藏之后用户将无法找回窗口，所以不能隐藏。",
         )
+    # 她藏起来、用户又打开，连着好几次：用户想看见她，用户说了算，过一阵才能再藏（1.15.0）
+    limits = ctx.permissions.limits
+    wait = limits.hide_wait_after_user_minutes * 60
+    reversals = controller.hide_reversals()
+    if wait > 0 and reversals:
+        now = time.time()
+        streak = streak_of(reversals, now, wait)
+        if streak >= limits.hide_times_before_wait:
+            left = max(1, math.ceil((wait - (now - reversals[-1])) / 60))
+            raise ActionDenied(
+                CODE_USER_REOPENED,
+                f"你藏起来的窗口被用户连着重新打开 {streak} 次了，用户想看见你；再过 {left} 分钟你才能再藏",
+            )
     controller.hide()
     completion.succeed(_visibility(controller.state(), True))
 

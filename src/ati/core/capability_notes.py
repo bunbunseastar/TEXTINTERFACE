@@ -12,14 +12,14 @@ from ati.actions.registry import ActionRegistry
 from ati.core.capabilities import CAPABILITY_NAMES, FEEL_EMOTION, SCHEDULE_WAKE
 from ati.emotion.model import FEELING_NAMES
 from ati.core.protocol import describe_actions
-from ati.settings.manager import AutonomySection, LimitsSection
+from ati.settings.manager import AutonomySection, LimitsSection, RestSection
 
 
 def _number(value: float) -> str:
     return f"{value:g}"
 
 
-def limits_of(name: str, limits: LimitsSection) -> str:
+def limits_of(name: str, limits: LimitsSection, rest: RestSection | None = None) -> str:
     """一项能力的数值限制（没有特别限制时为空字符串）。"""
     if name == "type_text":
         return (
@@ -46,7 +46,13 @@ def limits_of(name: str, limits: LimitsSection) -> str:
             return "用户亲手关掉窗口之后，也可以重新显示。"
         return "用户亲手关掉窗口之后，不能自己重新显示，只有用户能把它打开。"
     if name == "hide_window":
-        return "只有系统托盘图标可用（用户找得回窗口）时才会执行。"
+        note = "只有系统托盘图标可用（用户找得回窗口）时才会执行。"
+        if limits.hide_wait_after_user_minutes > 0:
+            note += (
+                f"你藏起来的窗口被用户连着打开 {limits.hide_times_before_wait} 次之后，"
+                f"{limits.hide_wait_after_user_minutes} 分钟里不能再藏。"
+            )
+        return note
     if name == "offer_choices":
         return (
             f"一组最多 {limits.max_choice_options} 项，每项最多 {limits.max_choice_length} 个字（超过会被拒绝）；"
@@ -70,6 +76,15 @@ def limits_of(name: str, limits: LimitsSection) -> str:
         if wait > 0:
             rule += f"；你改的被用户连着改回去 {limits.pin_times_before_wait} 次之后，{wait} 分钟里不能再改回去"
         return f"每小时最多改 {limits.max_pins_per_hour} 次；{rule}。"
+    if name == "go_to_sleep":
+        if rest is None:
+            return ""
+        return (
+            f"一次最短睡 {_number(rest.min_minutes)} 分钟、最长 {_number(rest.max_hours)} 小时（超出的会改到这个范围里）；"
+            f"睡着时用户要在{_number(rest.disturb_window_seconds / 60)}分钟里晃、点、按窗口 "
+            f"{rest.disturbances_light}–{rest.disturbances_deep} 次才会把你弄醒（睡得越沉越多）；"
+            "用户在托盘菜单里点「叫醒她」一定会醒。"
+        )
     if name == "shout":
         return f"字最大 {limits.max_shout_font_size} pt。"
     return ""
@@ -90,6 +105,7 @@ def describe_unlocked(
     permissions: PermissionManager,
     autonomy: Callable[[], AutonomySection],
     has_emotion: bool = True,
+    rest: Callable[[], RestSection] | None = None,
 ) -> list[str]:
     """新开放的能力，每项一句。permissions.toml 不允许的动作不算（她仍然用不了），不写进去。"""
     lines: list[str] = []
@@ -117,7 +133,7 @@ def describe_unlocked(
             continue
         usage = describe_actions(registry, [name]).removeprefix("- ")
         parts = [f"「{label}」：{usage}"]
-        limit = limits_of(name, permissions.limits)
+        limit = limits_of(name, permissions.limits, rest() if rest is not None else None)
         if limit:
             parts.append(f"限制：{limit}")
         if name in PASSIVE_NOTES:

@@ -72,7 +72,7 @@ def test_model_config_is_a_page_of_the_settings_window(make_app, tmp_path):
     app.open_model_config()
     assert app.settings_window.current_page() is app.model_page and app.settings_window.isVisible()
     app.open_model_config()  # 重复打开不会再加一页
-    assert tabs.count() == 18  # P18 加了「运动感知」；1.12.5 加了「对话长度」；P17 加了「电脑」；P12 加了「上网」，P13 加了「她在学什么」，P15 加了「她的情绪」，P16 加了「她想要的」
+    assert tabs.count() == 18  # 1.19.0 有一页搬成了附加包（装了才有，见 ati/addons.py）；P18 加了「运动感知」；1.12.5 加了「对话长度」；P17 加了「电脑」；P12 加了「上网」，P13 加了「她在学什么」，P15 加了「她的情绪」，P16 加了「她想要的」
     assert "对话现在使用：mock" in app.model_page.current_label.text()
 
 

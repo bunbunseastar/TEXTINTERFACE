@@ -168,9 +168,12 @@ KEPT_RESULTS: dict[str, tuple[str, ...]] = {
     "hide_window": ("changed",),
     "show_window": ("changed",),
     "shout": ("size",),
+    "go_to_sleep": ("minutes", "until", "already_asleep"),
 }
 _SHOWN_ACTIONS = _INTERACTIVE_ACTIONS + tuple(KEPT_RESULTS) + ("set_font_size", "set_text_color")
 _SHOWN_SQL = ", ".join(f"'{name}'" for name in _SHOWN_ACTIONS)
+#: 一条话也没有时，放回窗口的东西从这几种动作里取
+_WINDOW_CONTENT_SQL = ", ".join(f"'{name}'" for name in _INTERACTIVE_ACTIONS + ("shout",))
 
 
 def _message_item(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -353,41 +356,54 @@ class MemoryStore:
         return [dict(row) for row in reversed(rows)]
 
     def recent_window_history(self, limit: int) -> list[dict[str, Any]]:
-        """主窗口恢复用：文字和成功的画各取最近 limit 条。图片不挤掉原有的文字额度。"""
+        """主窗口恢复用：最近 limit 条话，和这些话那几轮里窗口上出现过的别的东西（她画的图、给的选项、喊的那句），
+        按当时出现的顺序排。每一项的写法和 chat_on 一样（她的话带当时的 font_size、color），不含窗口动作。
+
+        比这些话更早的图不取。1.15.1 之前图和话各取最近 limit 条再按时间排：图比话少得多，
+        取到的图大多比这些话早，全堆在最前面。
+        一条话也没有时，取最近 limit 个图、选项、喊的那句。"""
         if limit <= 0:
             return []
         messages = self.recent_messages(limit)
-        pictures = self.conn.execute(
-            "SELECT id, at, event_id, action, params FROM action_history "
-            "WHERE action = 'draw_picture' AND status = 'ok' ORDER BY id DESC LIMIT ?", (limit,)
-        ).fetchall()
-        if not pictures:
-            return [_message_item(row) for row in messages]
-
-        # 同一轮所有输出的时间戳相同。按动作编号穿插图和文字，而不是把图片都放在末尾。
-        mixed = {p["event_id"] for p in pictures} & {
-            m["event_id"] for m in messages if m["role"] == "character" and m["event_id"] is not None
-        }
-        spoken: dict[int, list[int]] = {}
-        if mixed:
-            marks = ",".join("?" for _ in mixed)
-            for row in self.conn.execute(
-                f"SELECT id, event_id FROM action_history WHERE event_id IN ({marks}) "
-                "AND action IN ('type_text','append_text') AND (status='ok' OR code LIKE 'cancelled%') ORDER BY id",
-                tuple(mixed),
-            ):
-                spoken.setdefault(row["event_id"], []).append(row["id"])
-        timeline = []
-        # 从末尾配对：条数上限可能正好截在一轮中间。
-        for m in reversed(messages):
-            ids = spoken.get(m["event_id"])
-            order = -1 if m["role"] == "user" else (ids.pop() if ids else float("inf"))
-            timeline.append(((m["at"], m["event_id"] or 0, order, m["id"]), _message_item(m)))
-        for p in pictures:
-            item = _interaction_item(p)
-            if item is not None:
-                timeline.append(((p["at"], p["event_id"] or 0, p["id"], 0), item))
-        return [item for _, item in sorted(timeline, key=lambda entry: entry[0])]
+        cut = 0
+        if not messages:
+            oldest = self.conn.execute(
+                f"SELECT min(id) AS id FROM (SELECT id FROM action_history WHERE action IN ({_WINDOW_CONTENT_SQL}) "
+                "AND status = 'ok' ORDER BY id DESC LIMIT ?)", (limit,)
+            ).fetchone()
+            if oldest is None or oldest["id"] is None:
+                return []
+            where, args = "id >= ?", (oldest["id"],)
+        elif messages[0]["event_id"] is None:
+            where, args = "at >= ?", (messages[0]["at"],)
+        else:
+            # 条数上限可能正好截在一轮中间：把那一轮取全了排好（字号、颜色、图的位置才对得上），再去掉截掉的那几条
+            first = messages[0]
+            kept = {row["id"] for row in messages}
+            earlier = [
+                dict(row) for row in self.conn.execute(
+                    "SELECT * FROM messages WHERE event_id = ? ORDER BY id", (first["event_id"],)
+                ) if row["id"] not in kept
+            ]
+            cut = len(earlier)
+            messages = earlier + messages
+            where, args = "(event_id >= ? OR (event_id IS NULL AND at >= ?))", (first["event_id"], first["at"])
+        actions = [
+            dict(row) for row in self.conn.execute(
+                f"SELECT * FROM action_history WHERE {where} AND action IN ({_SHOWN_SQL}) AND status = 'ok' ORDER BY id",
+                args,
+            )
+        ]
+        items = self._timeline(messages, actions)
+        if cut:
+            passed = 0
+            for index, item in enumerate(items):
+                if item["kind"] == "message" and not item.get("shout"):
+                    passed += 1
+                    if passed == cut:
+                        items = items[index + 1:]
+                        break
+        return [item for item in items if item["kind"] != "window"]
 
     def message_days(self) -> list[tuple[str, int]]:
         """有聊天记录的每一天（本地日期 YYYY-MM-DD）和那天的条数（说的话，加上她给的选项、画的图），最近的在前。
@@ -407,6 +423,7 @@ class MemoryStore:
 
         每一项有 kind：message（role、text、complete；她的话还有 font_size、color，喊的那句 shout 为真）、
         choices（options）、picture（rows、colors、label、clickable）、window（action、params：她动了窗口），都有 at。
+        choices、picture 还有 font_size：她当时的字号（图的格子大小跟着它）。
         同一轮里她先打字、再给选项、再打字……的顺序按动作的先后排（文字和动作记在两张表里，时间是同一个）。
         1.12.8 之前的记录没有记字号和颜色：按那天她改字号、改颜色的先后推算，推不出来的为 None。"""
         messages = self.messages_on(day)
@@ -417,7 +434,10 @@ class MemoryStore:
                 (day,),
             )
         ]
-        # 按事件（一轮）分组，一轮一轮地排
+        return self._timeline(messages, actions)
+
+    def _timeline(self, messages: list[dict[str, Any]], actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """这些话和这些动作，按事件（一轮）分组，一轮一轮地排成窗口里出现的顺序。"""
         rounds: dict[Any, dict[str, Any]] = {}
         for row in messages:
             key = row["event_id"] if row["event_id"] is not None else ("message", row["id"])
@@ -478,7 +498,7 @@ class MemoryStore:
             elif row["id"] in wanted:
                 item = _interaction_item(row)
                 if item is not None:
-                    items.append(item)
+                    items.append({**item, "font_size": style["font_size"]})
         items += [{**_message_item(row), **style} for row in said]  # 对不上动作的（以前的记录）放在这一轮最后
         return items
 

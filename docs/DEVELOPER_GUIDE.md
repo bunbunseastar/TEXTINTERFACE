@@ -133,10 +133,59 @@ P11 的独立验收脚本是 `tools/growth_eval.py`。只在同意实际 API 费
 | `src/ati/settings/` | 配置读取与校验、密钥、界面里保存的选择；现在用哪个人设、每个人设的记忆放哪（`personas.py`） |
 | `src/ati/system/` | 数据文件夹、开机启动、只运行一个 |
 | `src/ati/dev/` | 「设置」窗口和它的各页（模型配置、自主活动、人设、提示词、记忆、聊天记录、她的变化、上网、能力、运行状态、启动与退出、动作测试）、模型连接测试 |
+| `src/ati/addons.py` | 1.19.0 附加包：找、装、把附加包登记的东西交给各处（见下面的「附加包」） |
 | `tools/launcher.py` | 几个 cmd 文件背后的逻辑和提示文字（cmd 文件只能是 ASCII） |
 | `tools/make_icon.py` | 打包用的图标 |
+| `tools/pack_addon.py`、`tools/addon_installer/` | 把一个附加包打成「解压以后双击就能装」的压缩包；双击用的安装、卸载脚本 |
 | `packaging/ati.spec` | PyInstaller 配置 |
 | `tests/` | 自动化测试 |
+
+### 附加包
+
+附加包是想要才装的功能：一个文件夹，放在数据文件夹或程序文件夹的 `addons` 里，程序启动时装上（`src/ati/addons.py`）。主程序的代码里不写任何一个具体的附加包。
+
+```
+addons/<名字>/addon.toml     id、title、version、api、module
+addons/<名字>/<module>/      一个 Python 包；__init__.py 里有 setup(host)
+```
+
+```toml
+id = "demo"            # 小写字母、数字、下划线
+title = "示例"
+version = "0.1.0"
+api = 1                # 照主程序第几版附加包接口做的（ati.addons.ADDON_API），对不上就不装
+module = "ati_demo"    # 包名不能和已有的模块重名
+```
+
+`setup(host)` 在设置、人设、记忆库、情绪、睡觉、窗口都建好以后被调用一次，可以返回附加包自己的对象（之后用 `app.addons["demo"]` 取得到）。`host` 是 `ati.addons.AddonHost`：
+
+| 用它 | 做什么 |
+| --- | --- |
+| `host.settings`、`host.data_dir`、`host.prompts_dir`、`host.section()` | 全部设置；数据放哪；`config/app.toml` 里留给这个附加包的那一段（`[<id>]`，主程序不检查，附加包自己检查） |
+| `host.character`、`host.naming()`、`host.memory_store`、`host.emotion`、`host.slumber` | 人设、称呼、记忆库（可以用它的 `get_state` / `set_state` 存自己的状态）、她的情绪、她的睡觉（后三样没开记忆库时是 `None`） |
+| `host.publish(event)`、`host.notify(text)`、`host.parent` | 发事件；在她的窗口里写一行灰色的程序提示；给自己的 `QObject` 当父对象 |
+| `host.add_context_section(fn)` | 每次请求里多一段给她看的内容：`fn()` 返回 `(标题, 内容)` 或 `None`。一轮里可能被调用好几次，不能改状态 |
+| `host.add_message_filter(fn)` | 用户发来的消息先给 `fn(文字)` 看，返回 `True` 表示这条是给程序的，不交给她 |
+| `host.on_request_sent(fn)`、`host.on_turn_finished(fn)` | 一次请求发出去了；一轮结束了 |
+| `host.add_tray_item(标题, fn, visible=True)` | 托盘菜单里多一项，返回的对象可以 `set_visible()` |
+| `host.add_settings_page(标题, fn)` | 「设置」里多一页，`fn()` 在第一次打开「设置」时才被调用，返回那一页 |
+| `host.add_prompt(标题, 文件名, 自带的原文, 说明)` | 「提示词」页里多一份；用户改了的存在数据文件夹 `prompts/<文件名>` |
+| `host.on_prompts_reloaded(fn)`、`host.on_shutdown(fn)` | 提示词、人设重新读过了（`fn(人设)`）；程序退出 |
+
+要她知道的新事件：`ati.core.events.register_observed(类型, 给模型看的说明, reason=…, lost_when_asleep=…)`。它和窗口事件走同一条路：等一会儿合并成一次唤醒，赶上用户消息时一并告诉她；暂停、免打扰、睡着时不会为它调用模型。
+
+规矩：
+
+- 附加包不能绕过动作系统让她做事，也不要替她说话：只告诉她「现在是这样」，说不说、怎么做由模型决定。
+- 附加包里出的错只记日志，当作它什么都没说；`setup` 出错就整个不装，已经登记的退回去。
+- 不要改 `sys.path`，不要在导入时做重活。附加包的测试自己带着。
+- 接口改了不兼容时主程序把 `ADDON_API` 加一，旧的附加包不再装上（用户会看到一行提示）。
+
+给别人用：`python tools/pack_addon.py <附加包文件夹> <放压缩包的文件夹>` 打出 `ATI-addon-<id>-<版本>.zip`，
+里面除了附加包本身，还有「安装.cmd」「卸载.cmd」（双击就装、就卸，实际做事的是 `addon-setup.ps1`，Windows 自带的 PowerShell，不需要 Python）
+和按这个附加包的名字填好的「先看这里.txt」。这几个文件在 `tools/addon_installer/`，对所有附加包都一样；
+安装只是把附加包的文件夹复制到数据文件夹的 `addons` 里（找数据文件夹的办法和程序一样：`ATI_HOME`，否则「文档\Augustine」）。
+测试在 `tests/test_addon_installer.py`。
 
 ### 几条约定
 

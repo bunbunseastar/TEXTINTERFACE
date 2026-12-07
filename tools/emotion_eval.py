@@ -77,7 +77,8 @@ class Meter(LLMProvider):
         return response
 
 
-def build(tmp: Path, qt: QApplication) -> tuple[AtiApplication, Meter]:
+def build(tmp: Path, qt: QApplication, **app_options) -> tuple[AtiApplication, Meter]:
+    """app_options：另外交给 AtiApplication 的参数（例如 addon_dirs，带着附加包建程序）。"""
     for name in ("config", "characters", "prompts"):
         shutil.copytree(ROOT / name, tmp / name)
     settings = SettingsManager(tmp).load(user_choices=False)
@@ -93,7 +94,7 @@ def build(tmp: Path, qt: QApplication) -> tuple[AtiApplication, Meter]:
     if not isinstance(backend, APIProvider) or backend.options.base_url.rstrip("/") != "https://api.deepseek.com":
         raise ValueError("本验收仅使用配置的 DeepSeek 官方接口")
     meter = Meter(backend)
-    app = AtiApplication(settings, qt, use_tray=False, secrets=secrets, provider_name="mock")
+    app = AtiApplication(settings, qt, use_tray=False, secrets=secrets, provider_name="mock", **app_options)
     app.start()
     app.runner.set_provider(meter)
     # 这次不整理记忆、不睡觉：不花调用

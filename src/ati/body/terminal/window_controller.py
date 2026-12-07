@@ -30,7 +30,9 @@ class TerminalWindowController(WindowController):
     def show(self) -> None:
         window = self._window
         reshown = window.hidden_by_user and not window.isVisible()
+        reopened = window.hidden_by_her and not window.isVisible()
         window.hidden_by_user = False
+        window.hidden_by_her = False
         if window.isMinimized():
             window.showNormal()
         else:
@@ -39,10 +41,13 @@ class TerminalWindowController(WindowController):
         window.activateWindow()
         if reshown:
             window.report_reshown()
+        elif reopened:
+            window.report_reopened_after_her_hide()
 
     def show_passive(self) -> None:
         window = self._window
         window.hidden_by_user = False
+        window.hidden_by_her = False
         if window.isVisible():
             return
         window.mark_programmatic_change()
@@ -59,7 +64,11 @@ class TerminalWindowController(WindowController):
                 handle.setProperty(_SHOW_WITHOUT_ACTIVATING, False)
 
     def hide(self) -> None:
+        self._window.hidden_by_her = self._window.isVisible() or self._window.hidden_by_her
         self._window.hide()
+
+    def hide_reversals(self) -> list[float]:
+        return list(self._window.hide_reversals)
 
     def minimize(self) -> None:
         self._window.mark_programmatic_change()

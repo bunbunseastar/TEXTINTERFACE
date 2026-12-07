@@ -59,8 +59,8 @@ LEVELS: tuple[Level, ...] = (
     Level(
         "L1",
         "自主经验",
-        "等待；保存经验、回顾经历、安排活动；感受自己的情绪",
-        ("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION),
+        "等待；保存经验、回顾经历、安排活动；感受自己的情绪；困了自己去睡觉",
+        ("wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION, "go_to_sleep"),
     ),
     Level("L2", "文字表达", "开始利用文字大小、颜色、换行表达自己；突然用很大的字喊一句", ("set_font_size", "set_text_color", "clear_text", "shout")),
     Level(
@@ -118,6 +118,7 @@ CAPABILITY_NAMES: dict[str, str] = {
     "finish_task": "了结待办",
     SCHEDULE_WAKE: "安排下次醒来的时间",
     FEEL_EMOTION: "感受自己的情绪",
+    "go_to_sleep": "自己去睡觉",
     "offer_choices": "给选项让用户点",
     "draw_picture": "画小图",
     "want": "向用户要东西",

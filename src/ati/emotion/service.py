@@ -6,6 +6,12 @@
 - 一轮结束时：动作被拒绝或出错、没能回应、说了几段话、她自己说的心情（feeling）；
 - 学完一件事；
 - 时间：每次有事之前先按经过的时间算一遍；另外每隔一会儿算一次，变化够大才记一行（画曲线用）。
+
+1.15.0：
+- 被冷落：很久没人理她、她自己也没什么事（无聊偏高）时，孤单随时间往上走；用户这段时间在电脑前（presence 说的，
+  来自「知道电脑前有没有人」这项能力，没开放就不知道）涨得快，还会难过、有点生气。见 model.neglect。
+- 好久不见：程序关了很久再打开（on_startup），按关了多久加孤单、难过……见 model.absence。
+- 困意和睡觉：rest 说她这段时间是醒着、睡着还是不能睡觉（见 ati.emotion.slumber）；被弄醒、睡够了各有一条规则。
 """
 from __future__ import annotations
 
@@ -14,7 +20,7 @@ import json
 import logging
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -24,7 +30,12 @@ from ati.core.agent import CHOICE_MESSAGE, PICTURE_MESSAGE
 from ati.core.conversation import Turn
 from ati.core.scheduler import format_duration
 from ati.emotion.model import (
+    ABSENCE_TIERS,
+    ASLEEP,
     CHAT_STRETCH_SECONDS,
+    DROWSY_NEUTRAL,
+    NO_SLEEP,
+    OFF,
     DIM_LABEL,
     MAX_FAILURES_COUNTED,
     MAX_SPEAK_COUNTED,
@@ -32,6 +43,7 @@ from ati.emotion.model import (
     SPEAK_ENERGY,
     STORED,
     EmotionState,
+    absence,
     active_combos,
     apply_feeling,
     apply_rule,
@@ -42,6 +54,7 @@ from ati.emotion.model import (
     energy_baseline,
     intensity,
     label,
+    neglect,
 )
 from ati.emotion.tendencies import SAID_SECONDS, select as select_tendencies
 from ati.memory.store import MemoryStore, date_start
@@ -57,6 +70,17 @@ RECENT_FOR_MODEL = 5
 RECENT_SECONDS = 6 * 3600.0
 #: 她说的「为什么」最多保存多少字
 MAX_WHY = 100
+#: 被冷落（1.15.0）：这么久没人理她才开始算；无聊到这个数才算「她自己也没事做」；一次最多按多长算
+NEGLECT_AFTER_SECONDS = 45 * 60.0
+NEGLECT_BOREDOM = 40.0
+NEGLECT_MAX_STEP = 20 * 60.0
+#: 孤单到这个数，「你现在的状态」里说明多久没人理她了
+LONELY_SHOWN = 40.0
+#: 程序关了这么久再打开，算「好久不见」（附上那一段倾向）；打开之后这么久之内算数
+LONG_ABSENCE_SECONDS = ABSENCE_TIERS[1][0] * 3600.0
+RETURN_SECONDS = 30 * 60.0
+#: agent_state 里：情绪服务最后一次还在运行的时间（算程序关了多久用）
+ALIVE_STATE = "emotion_alive"
 
 KINDS = {"event": "发生的事", "time": "随时间", "feeling": "她自己说的", "user": "用户调的"}
 _TEXT_ACTIONS = ("type_text", "append_text")
@@ -96,6 +120,15 @@ def _feelings_from(text: str | None) -> tuple[float, ...]:
     return tuple(values[name] for name in STORED)
 
 
+def span_text(seconds: float) -> str:
+    """一段时间的说法。两天以上写成「4 天」「4 天 5 小时」，不写成「101 小时」。"""
+    hours = seconds / 3600.0
+    if hours < 48:
+        return format_duration(seconds)
+    days, rest = divmod(int(round(hours)), 24)
+    return f"{days} 天 {rest} 小时" if rest else f"{days} 天"
+
+
 def state_of(row: Any, *, before: bool = False) -> EmotionState:
     """一行记录里变化之后（before=True 时是之前）的状态。"""
     if before:
@@ -114,11 +147,28 @@ class EmotionService(QObject):
         *,
         clock: Callable[[], float] = time.time,
         tick: bool = True,
+        rest: Callable[[], str] = lambda: NO_SLEEP,
+        presence: Callable[[], bool | None] = lambda: None,
         parent: QObject | None = None,
     ) -> None:
+        """rest：她现在是醒着、睡着还是不能睡觉（model.AWAKE / ASLEEP / NO_SLEEP）。
+        presence：用户现在在不在电脑前（True / False）；不知道（没开放那项能力、读不到）时为 None。"""
         super().__init__(parent)
         self.store = store
         self._clock = clock
+        self.rest = rest
+        self.presence = presence
+        #: 另外要附上的倾向段名（例如刚睡醒、被吵醒，见 ati.emotion.slumber）
+        self.extra_sections: Callable[[], Iterable[str]] = lambda: ()
+        #: 这次启动时程序关了多久（秒）；on_startup 之后才有
+        self.startup_gap: float | None = None
+        #: 好久不见：(什么时候打开的, 关了多久)
+        self._returned: tuple[float, float] | None = None
+        #: 这次运行从什么时候开始、用户上一次理她（消息、点选项、动窗口）是什么时候
+        self._started_at = clock()
+        self._last_attention_at: float | None = None
+        #: 还没记进哪一行的「用户在电脑前却没理她」的时间（秒）
+        self._unlogged_neglect = 0.0
         self._logged = self._load()
         #: 情绪倾向（tendencies.md 按段分开，见 ati.emotion.tendencies）；空的就不附
         self.tendencies: dict[str, str] = {}
@@ -126,11 +176,14 @@ class EmotionService(QObject):
         self._state = self._logged
         #: 说了几段话、精力已经扣了、还没记进哪一行（下一行的原因里带上）
         self._unlogged_speech = 0
+        #: 一直在慢慢变、没有单独记一行的事（见 nudge 的 quiet），下一次按时间记的那行里带上
+        self._unlogged_notes: list[str] = []
         #: 用户上一次发来消息的时间（包括上一次运行的，算「连着聊」用）
         try:
             self._last_user_at: float | None = store.last_message_at("user")
         except sqlite3.Error:
             self._last_user_at = None
+        self._last_attention_at = self._last_user_at
         self._timer: QTimer | None = None
         if tick:
             self._timer = QTimer(self)
@@ -152,40 +205,113 @@ class EmotionService(QObject):
         """记忆从备份恢复了：重新读。"""
         self._logged = self._state = self._load()
         self._unlogged_speech = 0
+        self._unlogged_notes = []
         self.changed.emit()
 
     def close(self) -> None:
         if self._timer is not None:
             self._timer.stop()
+        self._alive()
+
+    def _alive(self) -> None:
+        try:
+            self.store.set_state(ALIVE_STATE, self._clock())
+        except sqlite3.Error:
+            log.debug("记不下情绪服务还在运行的时间", exc_info=True)
+
+    def on_startup(self, *, asleep: bool = False) -> None:
+        """程序刚启动：把程序关着的那段时间算进去（困意按睡着算）；关了很久就加上孤单、难过……
+
+        asleep：她是睡着的时候被关掉的、现在还没到醒的时间。那样她不知道过了多久，不加「好久不见」。"""
+        now = self._clock()
+        try:
+            alive = self.store.get_state(ALIVE_STATE)
+        except sqlite3.Error:
+            alive = None
+        before = self._state
+        if not isinstance(alive, (int, float)) or alive <= before.at:
+            alive = before.at
+        alive = min(float(alive), now)
+        gap = now - alive
+        self.startup_gap = gap
+        self._started_at = now
+        after = drift(drift(before, alive, NO_SLEEP), now, OFF)
+        self._state = after
+        self._alive()
+        if asleep or gap < ABSENCE_TIERS[0][0] * 3600.0:
+            return
+        missed = absence(after, gap)
+        if gap >= LONG_ABSENCE_SECONDS:
+            self._returned = (now, gap)
+        self._commit("event", f"程序关了{span_text(gap)}，刚刚又打开", after, missed, force=True)
+
+    def returned_recently(self, now: float | None = None) -> float | None:
+        """刚刚是「好久不见」（程序关了很久才打开）：返回关了多久；不是就返回 None。"""
+        if self._returned is None:
+            return None
+        at, gap = self._returned
+        return gap if (self._clock() if now is None else now) - at <= RETURN_SECONDS else None
 
     # ---- 现在 ----
 
     def current(self, now: float | None = None) -> EmotionState:
         """按经过的时间算好的现在的状态（不记录）。"""
-        return drift(self._state, self._clock() if now is None else now)
+        return drift(self._state, self._clock() if now is None else now, self.rest())
+
+    def quiet_for(self, now: float | None = None) -> float:
+        """这次运行里，用户多久没理她了（消息、点选项、动窗口都算理）。这次启动以来没理过，就从启动算起。"""
+        now = self._clock() if now is None else now
+        return max(0.0, now - max(self._started_at, self._last_attention_at or 0.0))
 
     def settle(self) -> None:
         """按经过的时间算一遍；和上一次记下的差得够多就记一行。"""
         now = self._clock()
         before = self._state
-        after = drift(before, now)
+        mode = self.rest()
+        after = drift(before, now, mode)
+        if mode != ASLEEP and now > before.at:
+            after = self._neglected(after, min(now - before.at, NEGLECT_MAX_STEP), now)
         self._state = after
         if after.distance(self._logged) >= TIME_LOG_THRESHOLD:
             span = format_duration(now - self._logged.at)
-            if self._unlogged_speech:
-                cause = f"过了{span}；这期间说了 {self._unlogged_speech} 段话"
+            notes = "、".join(self._unlogged_notes)
+            if mode == ASLEEP:
+                cause = f"睡了{span}" + (f"；这期间{notes}" if notes else "")
+            elif self._unlogged_speech:
+                cause = f"过了{span}；这期间说了 {self._unlogged_speech} 段话" + (f"，{notes}" if notes else "")
+            elif notes:
+                cause = f"过了{span}；这期间{notes}"
+            elif self._unlogged_neglect >= 60:
+                cause = f"过了{span}；用户在电脑前，一直没有理你"
             else:
                 cause = f"过了{span}，没有发生什么"
             self._record("time", cause, self._logged, after)
+        if self._timer is not None:
+            self._alive()
+
+    def _neglected(self, state: EmotionState, seconds: float, now: float) -> EmotionState:
+        """很久没人理她、她自己也没什么事：孤单往上走（用户在电脑前时更快，还会难过）。"""
+        if self.quiet_for(now) < NEGLECT_AFTER_SECONDS or state.boredom < NEGLECT_BOREDOM:
+            return state
+        try:
+            present = self.presence() is True
+        except Exception:  # noqa: BLE001 - 读不到就当作不知道
+            log.debug("读不到用户在不在电脑前", exc_info=True)
+            present = False
+        if present:
+            self._unlogged_neglect += seconds
+        return neglect(state, seconds, present=present)
 
     # ---- 发生的事 ----
 
     def on_user_message(self, text: str) -> None:
         if is_choice_text(text):
+            self._last_attention_at = self._clock()
             self._event(["user_choice"], "用户点了你给的选项或画的图")
             return
         now = self._clock()
         last, self._last_user_at = self._last_user_at, now
+        self._last_attention_at = now
         if last is not None and 0 <= now - last < CHAT_STRETCH_SECONDS:
             # 一直在聊：只算第一条。后面的只让她不无聊，不单独记一行；心情怎么变由她自己说
             self._state = apply_rule(self._settled(), RULES["user_chatting"])
@@ -200,7 +326,16 @@ class EmotionService(QObject):
         self._commit("event", cause, before, apply_rule(before, RULES["pin_undone"], times))
 
     def on_user_window(self, description: str) -> None:
+        self._last_attention_at = self._clock()
         self._event(["user_window"], description)
+
+    def on_woke(self, *, early: bool, slept_seconds: float) -> None:
+        """她睡醒了（1.15.0）。early：没睡够就被弄醒了（有点起床气）；不然算睡了个好觉。"""
+        span = format_duration(slept_seconds)
+        if early:
+            self._event(["woken_early"], f"睡了{span}，没睡够就被弄醒了")
+        else:
+            self._event(["slept_well"], f"睡了{span}，睡醒了")
 
     def on_learning(self, ok: bool, question: str) -> None:
         if ok:
@@ -257,6 +392,27 @@ class EmotionService(QObject):
         self._commit("feeling", cause, before, after, feeling=mood, strength=strength, why=why, event_id=event_id,
                      force=True)
 
+    def nudge(
+        self, cause: str, *, mood: float = 0.0, feelings: Mapping[str, float] | None = None, quiet: bool = False
+    ) -> None:
+        """程序的别的部分说：发生了一件事，心情、某几种情绪各加（减）这么多。
+
+        feelings 的名字是 model.STORED 里的（"stress"、"happy"……），不认识的不理。
+        quiet：一直在慢慢变的那种，不单独记一行；下一次按时间记的那一行里带上 cause。"""
+        before = self._settled()
+        after = replace(before, mood=before.mood + float(mood)).clamped() if mood else before
+        values = {
+            name: after.dim(name) + float(delta) for name, delta in (feelings or {}).items() if name in STORED and delta
+        }
+        if values:
+            after = after.with_feelings(values)
+        if quiet:
+            self._state = after
+            if cause and cause not in self._unlogged_notes:
+                self._unlogged_notes.append(cause)
+            return
+        self._commit("event", cause, before, after)
+
     def reset(self) -> None:
         """用户在「设置」里让她回到平静：心情 0、无聊 0，精力回到这个时间的基准。"""
         before = self._settled()
@@ -307,6 +463,8 @@ class EmotionService(QObject):
             return
         self._logged = after
         self._unlogged_speech = 0
+        self._unlogged_neglect = 0.0
+        self._unlogged_notes = []
         log.info("情绪：%s → %s（%s）", cause, describe(after), describe_change(before, after))
         self.changed.emit()
 
@@ -418,6 +576,25 @@ class EmotionService(QObject):
             lines.append("精力偏低。")
         if state.boredom >= 60:
             lines.append("已经很久没有什么事了。")
+        if self.rest() != NO_SLEEP:
+            drowsy = round(state.dim("drowsy"))
+            lines.append(
+                f"困意 {drowsy}（{round(DROWSY_NEUTRAL)} 是不困也不特别精神；醒着慢慢涨，睡觉才会掉）"
+                + ("。很困了。" if drowsy >= 75 else "。")
+            )
+        gap = self.returned_recently(now)
+        if gap is not None:
+            lines.append(f"程序关了{span_text(gap)}，{_clock(self._returned[0])} 才又打开。")
+        if state.dim("lonely") >= LONELY_SHOWN:
+            quiet = self.quiet_for(now)
+            if quiet >= NEGLECT_AFTER_SECONDS:
+                try:
+                    present = self.presence() is True
+                except Exception:  # noqa: BLE001
+                    present = False
+                lines.append(
+                    f"用户已经{format_duration(quiet)}没有理你了" + ("，这会儿用户在用电脑。" if present else "。")
+                )
         # 组合不说名字（dsh-emotion-state 的红线：名字一念出来就成了台词），只说哪两种同时偏高、这种时候常见的样子
         for combo in active_combos(state)[:2]:
             lines.append(
@@ -437,7 +614,10 @@ class EmotionService(QObject):
         )
         last = self.last_feeling()
         said = last["feeling"] if last is not None and now - last["at"] <= SAID_SECONDS else None
-        chosen = select_tendencies(state, self.tendencies, said)
+        extra = list(self.extra_sections())
+        if gap is not None:
+            extra.append("好久不见")
+        chosen = select_tendencies(state, self.tendencies, said, extra)
         if chosen:
             lines.append("")
             lines.append("人在这些状态下常有的倾向（只是倾向，做不做、做什么，由你自己决定）：")

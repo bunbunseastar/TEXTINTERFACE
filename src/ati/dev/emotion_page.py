@@ -41,6 +41,8 @@ INTRO = (
     "她也可以在决定里自己说现在什么心情，程序把它算进去，但不完全照搬。"
     "开放了「能力」页 L1 里的「感受自己的情绪」，她每次做决定时才看得到这些数；没有开放时照样计算，只是她不知道。"
     "思路借自 dsh-emotion（MIT 许可）；九种情绪、组合和雷达图借自 dsh-emotion-state（MIT 许可）。"
+    "「孤单」和「困意」是后来自己加的：你在电脑前却很久不理她、或者很久没打开程序，孤单会往上走；"
+    "困意醒着慢慢涨，她自己去睡觉（「能力」页 L1 的「自己去睡觉」）才掉，睡着时不回话，晃、点、按窗口好几次才醒。"
 )
 COLUMNS = ("时间", "怎么变的", "原因", "心情", "精力", "无聊")
 SERIES = (("心情", "#e0a030"), ("精力", "#40a0e0"), ("无聊", "#a070d0"))
@@ -74,13 +76,18 @@ class EmotionCurve(QWidget):
         left = metrics.horizontalAdvance("−100") + 8
         top = metrics.height() + 8
         rect = self.rect().adjusted(left, top, -10, -(metrics.height() + 8))
-        painter.fillRect(self.rect(), QColor("#1e1e1e"))
-        grid = QPen(QColor("#444444"))
+        # 界面是亮色（1.16.1）时用白底，深色时照旧
+        light = self.palette().window().color().lightness() > 128
+        back, line, faint, strong = (
+            ("#ffffff", "#d0d0d0", "#666666", "#222222") if light else ("#1e1e1e", "#444444", "#aaaaaa", "#dddddd")
+        )
+        painter.fillRect(self.rect(), QColor(back))
+        grid = QPen(QColor(line))
         painter.setPen(grid)
         mid = rect.top() + rect.height() / 2
         painter.drawLine(QPointF(rect.left(), mid), QPointF(rect.right(), mid))
         painter.drawRect(rect)
-        painter.setPen(QColor("#aaaaaa"))
+        painter.setPen(QColor(faint))
         for hour in range(0, 25, 3):
             x = rect.left() + rect.width() * hour / 24
             text = str(hour)
@@ -91,9 +98,9 @@ class EmotionCurve(QWidget):
         x = rect.left()
         for name, color in SERIES:
             painter.fillRect(int(x), int(top / 2 - 4), 14, 8, QColor(color))
-            painter.setPen(QColor("#dddddd"))
+            painter.setPen(QColor(strong))
             painter.drawText(QPointF(x + 18, top / 2 + metrics.ascent() / 2 - 1), name)
-            painter.setPen(QColor("#aaaaaa"))
+            painter.setPen(QColor(faint))
             x += 18 + metrics.horizontalAdvance(name) + 16
         if not self.points:
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "这一天没有记录")
@@ -210,11 +217,16 @@ class EmotionPage(QWidget):
         service: EmotionService,
         *,
         granted: Callable[[], bool] = lambda: True,
+        slumber=None,
+        wake: Callable[[], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
+        """slumber：她睡觉的状态（ati.emotion.slumber.Slumber，1.15.0）；wake：「叫醒她」按钮点了做什么。"""
         super().__init__(parent)
         self.service = service
         self._granted = granted
+        self.slumber = slumber
+        self._wake = wake
 
         layout = QVBoxLayout(self)
         intro = QLabel(INTRO)
@@ -241,11 +253,22 @@ class EmotionPage(QWidget):
         self.combo_label.setWordWrap(True)
         self.combo_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         side.addWidget(self.combo_label)
+        self.sleep_label = QLabel()
+        self.sleep_label.setWordWrap(True)
+        self.sleep_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.sleep_label.setVisible(slumber is not None)
+        side.addWidget(self.sleep_label)
         side.addStretch(1)
         self.reset_button = QPushButton("让她回到平静")
         self.reset_button.clicked.connect(self.reset)
+        self.wake_button = QPushButton("叫醒她")
+        self.wake_button.setToolTip("她自己去睡了的时候，把她叫醒（一定会醒）。")
+        self.wake_button.setVisible(slumber is not None)
+        self.wake_button.setEnabled(False)
+        self.wake_button.clicked.connect(self._wake_clicked)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
+        buttons.addWidget(self.wake_button)
         buttons.addWidget(self.reset_button)
         side.addLayout(buttons)
         grid.addLayout(side, 1, 1, 1, 2)
@@ -310,6 +333,8 @@ class EmotionPage(QWidget):
         self.setMinimumHeight(720)
 
         service.changed.connect(self.refresh)
+        if slumber is not None:
+            slumber.changed.connect(self.refresh)
         self.refresh()
 
     def selected_day(self) -> dt.date:
@@ -339,6 +364,16 @@ class EmotionPage(QWidget):
         if not self._granted():
             text += "\n「感受自己的情绪」没有开放：她现在看不到这些数，也不能自己说心情。"
         self.status_label.setText(text)
+        if self.slumber is not None:
+            drowsy = round(state.dim("drowsy"))
+            mode = self.slumber.rest_mode()
+            line = f"困意 {drowsy}（50 是不困也不特别精神）。{self.slumber.describe()}。"
+            if self.slumber.asleep:
+                line += f"现在要晃、点、按 {self.slumber.needed()} 次才会醒。"
+            elif mode == "none":
+                line += "「自己去睡觉」没有开放：她不能睡，困意也不会涨。"
+            self.sleep_label.setText(line)
+            self.wake_button.setEnabled(self.slumber.asleep)
 
         day = self.selected_day()
         rows = self.service.rows(day)
@@ -400,6 +435,11 @@ class EmotionPage(QWidget):
         row_id = item.data(Qt.ItemDataRole.UserRole)
         title = f"情绪的变化 · {item.text()}"
         return open_viewer(self, title, self.service.detail(int(row_id)))
+
+    def _wake_clicked(self) -> None:
+        if self._wake is not None:
+            self._wake()
+        self.refresh()
 
     def reset(self) -> None:
         answer = QMessageBox.question(

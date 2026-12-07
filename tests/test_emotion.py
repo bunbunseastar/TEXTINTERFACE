@@ -116,7 +116,9 @@ def test_feeling_in_the_decision():
 def test_nine_feelings_start_at_their_baselines():
     state = EmotionState(energy=70, boredom=10)
     dims = state.dims()
-    assert list(em.RADAR) == ["curious", "happy", "worry", "sad", "bored", "spent", "sour", "angry", "surprise"]
+    # 1.15.0 加了「孤单」
+    assert list(em.RADAR) == ["curious", "happy", "worry", "sad", "bored", "spent", "sour", "angry", "surprise", "lonely"]
+    assert dims["lonely"] == 0 and state.dim("drowsy") == em.DROWSY_NEUTRAL
     assert dims["happy"] == 25 and dims["worry"] == 10 and dims["sad"] == 5 and dims["curious"] == 0
     assert dims["bored"] == 10 and dims["spent"] == 30  # 无聊就是 boredom，疲惫是 100 − 精力
     assert em.describe_dims(state).startswith("好奇 0 · 开心 25 · 担心 10")
@@ -162,7 +164,9 @@ def test_combos_need_both_feelings_over_their_thresholds():
     assert [c.name for c in em.active_combos(state)] == ["委屈"]
     tired_bored = EmotionState(energy=30, boredom=70)
     assert "麻木" in [c.name for c in em.active_combos(tired_bored)]
-    assert {c.name for c in em.COMBOS} == {"嫉妒", "心疼", "委屈", "烦躁", "麻木", "来劲", "赌气", "焦躁"}
+    assert {c.name for c in em.COMBOS} == {
+        "嫉妒", "心疼", "委屈", "烦躁", "麻木", "来劲", "赌气", "焦躁", "被冷落", "闹别扭", "想找人",  # 后三个是 1.15.0 加的
+    }
 
 
 def test_she_is_told_which_feelings_are_high_but_not_the_combo_name(store, qapp):

@@ -136,6 +136,10 @@ class WindowController(ABC):
         """用户连着把她改的置顶改回去的时间（time.monotonic()），1.12.6。"""
         return []
 
+    def hide_reversals(self) -> list[float]:
+        """用户把她自己藏起来的窗口重新打开的时间（time.time()），1.15.0。"""
+        return []
+
     def set_always_on_top_by_her(self, enabled: bool) -> None:
         """她自己改置顶（pin_window）：和 set_always_on_top 一样，另外记下是她改的。"""
         self.set_always_on_top(enabled)
@@ -289,6 +293,9 @@ class Body(ABC):
     @abstractmethod
     def set_text_color(self, color: str) -> None:
         """设置角色之后输出的文字的颜色（"#rrggbb"）。已经显示的文字不变。"""
+
+    def show_asleep(self, asleep: bool) -> None:
+        """标出她睡着了（1.15.0）：让用户看得到为什么不回话。默认什么都不做。"""
 
     @abstractmethod
     def set_paused(self, paused: bool) -> None:
