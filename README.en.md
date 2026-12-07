@@ -6,6 +6,8 @@ An AI character who lives in a text window on your desktop. She has a persistent
 
 **Current version: 1.19.0.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
 
+> **Note**: this is a vibe-coded project. All of the code was written by Claude Code and Codex; the author is not a programmer and only describes what they want, tries it out and decides what to keep.
+
 ## What she can do
 
 - **The window is her body**: type character by character, change font size and colour, move, resize, fade, minimise; offer clickable choices and draw pixel pictures. Every one of these is a validated *action*; actions you have not enabled are refused.
