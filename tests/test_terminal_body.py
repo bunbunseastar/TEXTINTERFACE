@@ -288,7 +288,7 @@ def test_icon_is_drawn(qapp):
 
 def test_tray_menu_has_show_pause_quit(tray):
     labels = [action.text() for action in tray.menu.actions() if not action.isSeparator()]
-    assert labels == ["显示窗口", "暂停", "窗口置顶", "退出"]
+    assert labels == ["显示窗口", "暂停", "窗口置顶", "重启", "退出"]  # 1.12.2：「重启」紧挨在「退出」上面
     assert tray.pause_action.isCheckable() and tray.pin_action.isCheckable()
 
 
@@ -337,11 +337,38 @@ def test_tray_pin_toggles_window(tray, body, qapp):
     assert not tray.pin_action.isChecked()
 
 
+def test_tray_pin_is_the_users_choice(tray, body, qapp):
+    """1.12.3：托盘里点「窗口置顶」是用户亲手改的：记下来（她要隔一段时间才能改回去），也告诉她。"""
+    events = []
+    body.signals.window_event.connect(lambda kind, details: events.append((kind, details)))
+    tray.pin_action.trigger()
+    qapp.processEvents()
+    assert body.window_controller.last_user_pin()[0] is True
+    tray.pin_action.trigger()
+    qapp.processEvents()
+    assert body.window_controller.last_user_pin()[0] is False
+    assert events == [("window_pinned", ("用户把窗口设成了置顶。",)), ("window_pinned", ("用户取消了窗口置顶。",))]
+    body.window_controller.set_always_on_top(True)  # 程序或她改的不算用户的
+    assert body.window_controller.last_user_pin()[0] is False and len(events) == 2
+
+
 def test_tray_quit_emits_request(tray):
     requests = []
     tray.quit_requested.connect(lambda: requests.append(1))
     tray.quit_action.trigger()
     assert requests == [1]
+
+
+def test_tray_restart_emits_request(tray):
+    requests = []
+    tray.restart_requested.connect(lambda: requests.append(1))
+    tray.restart_action.trigger()
+    assert requests == [1]
+    actions = tray.menu.actions()
+    assert actions.index(tray.restart_action) + 1 == actions.index(tray.quit_action)
+    tray.add_action("[测试] 别的", lambda: None)  # 别处加的菜单项放在分隔线上面，不夹在重启和退出之间
+    actions = tray.menu.actions()
+    assert actions.index(tray.restart_action) + 1 == actions.index(tray.quit_action)
 
 
 def test_tray_hint_is_shown_only_once(tray, body, monkeypatch):

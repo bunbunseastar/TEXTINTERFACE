@@ -85,7 +85,7 @@ class BodySignals(QObject):
     output_cancelled = Signal(int)
     #: 用户亲自操作了窗口：(种类, 说明)。种类是 "window_resized" / "window_moved" / "window_shaken" /
     #: "window_clicked" / "window_minimized" /
-    #: "window_restored"；说明是若干句程序写的事实（tuple[str, ...]）。
+    #: "window_restored" / "window_pinned"（用户在菜单或托盘里改了置顶）；说明是若干句程序写的事实（tuple[str, ...]）。
     #: 程序和角色通过 WindowController 做的改变不算。
     window_event = Signal(str, object)
     #: 用户点了角色给的选项或可以点的图：(互动编号, 第几个选项，从 0 开始；图总是 0)
@@ -127,6 +127,18 @@ class WindowController(ABC):
     @abstractmethod
     def set_always_on_top(self, enabled: bool) -> None:
         """开关窗口置顶。"""
+
+    def last_user_pin(self) -> tuple[bool, float] | None:
+        """用户最近一次亲手改置顶：(置顶没有, time.monotonic())；没改过时为 None。"""
+        return None
+
+    def pin_reversals(self) -> list[float]:
+        """用户连着把她改的置顶改回去的时间（time.monotonic()），1.12.6。"""
+        return []
+
+    def set_always_on_top_by_her(self, enabled: bool) -> None:
+        """她自己改置顶（pin_window）：和 set_always_on_top 一样，另外记下是她改的。"""
+        self.set_always_on_top(enabled)
 
     def bring_to_front(self) -> None:
         """把窗口放到其他窗口前面，但不抢键盘焦点（弹出来挡屏幕时用）。默认什么都不做。"""
@@ -238,6 +250,10 @@ class Body(ABC):
     @abstractmethod
     def window_controller(self) -> WindowController:
         """窗口控制接口。"""
+
+    def describe_feel(self) -> str:
+        """「你身上的感觉」（P18）：被按、被拖、被晃之后留下的感觉。没有体感的身体是空的。"""
+        return ""
 
     @property
     def interaction(self) -> InteractionSurface | None:

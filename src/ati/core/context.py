@@ -35,6 +35,7 @@ from ati.actions.schemas import ActionResult, ObserveBodyData
 from ati.body.base import CHOICES, Interaction
 from ati.core.character import OPTIONAL_FILES, CharacterProfile
 from ati.core.conversation import Turn
+from ati.core.history_summary import SUMMARY_NOTE, SUMMARY_TITLE
 from ati.core.events import EVENT_DESCRIPTIONS, SCHEDULED_WAKE, USER_MESSAGE, WINDOW_RESIZED
 from ati.core.scheduler import format_duration, is_action_follow_up
 from ati.emotion.model import FEELING_NAMES
@@ -267,6 +268,10 @@ class ContextBuilder:
         interaction_status: Callable[[], str] | None = None,
         emotion_status: Callable[[], str] | None = None,
         wishes_status: Callable[[], str] | None = None,
+        history_window: Callable[[list[Turn]], tuple[int, str]] | None = None,
+        body_status: Callable[[], str] | None = None,
+        feel_status: Callable[[], str] | None = None,
+        extra_system: Callable[[], str] | None = None,
     ) -> None:
         """autonomy_status：返回自主活动现状的说明（由调度器提供），附在每次事件后面。
         recall：根据当前事件和之前的对话，返回要附上的（标题, 内容）——想起来的资料、记忆等。"""
@@ -283,6 +288,13 @@ class ContextBuilder:
         self._emotion_status = emotion_status
         #: 「你想要的东西」（P16；开放了 want 才附上）
         self._wishes_status = wishes_status
+        #: 1.12.5：(从哪一轮之后给原文, 更早的交流的摘要)。没有接上时照旧给最近 max_history_turns 轮
+        self._history_window = history_window
+        #: 「你的窗口」：弹出来挡着屏幕之类她要记着收回的事（1.12.7）
+        self._body_status = body_status
+        self._feel_status = feel_status
+        #: 加在系统消息最后的（去 AI 腔开着时的「说话的样子」，1.13.0）
+        self._extra_system = extra_system
         self._registry = registry
         self._permissions = permissions
         self._config = config or AgentSection()
@@ -302,6 +314,10 @@ class ContextBuilder:
         self._decision_prompt = decision_prompt.strip()
         self._character = character
         self._include_identity = include_identity
+
+    def set_config(self, config: AgentSection) -> None:
+        """用户在「对话长度」页改了设置：下一次请求开始使用。"""
+        self._config = config
 
     def protocol_text(self) -> str:
         """程序生成的「动作协议」（「设置」窗口的提示词页里只读显示）。"""
@@ -339,12 +355,23 @@ class ContextBuilder:
         if profile:
             parts.append(_section("角色资料（正式设定）", profile))
         parts += [_section("动作协议", protocol), _section("当前载体的实际情况", self.carrier_facts)]
+        if self._extra_system is not None:
+            extra = self._extra_system()
+            if extra.strip():
+                parts.append(extra.strip())
         return "\n\n".join(parts)
 
     def build(self, current: Turn, history: list[Turn], observation: ObserveBodyData) -> LLMRequest:
         """组装一次模型请求。history 是 current 之前已经结束的各轮，按时间顺序。"""
         config = self._config
-        recent = history[-config.max_history_turns :]
+        summary = ""
+        if self._history_window is not None:
+            # 原文一批一批地往后挪（见 core/history_summary.py），两次之间开头不变，服务商的缓存才命中得上。
+            # 压缩跟不上时最多给两倍的轮数。
+            cut, summary = self._history_window(history)
+            recent = [turn for turn in history if turn.number > cut][-2 * config.max_history_turns :]
+        else:
+            recent = history[-config.max_history_turns :]
 
         # 连续的「自主醒来、什么都没做」合并成一项，免得几十条一模一样的空决定占满历史
         items: list[list[Turn]] = []
@@ -374,12 +401,11 @@ class ContextBuilder:
         truncated = sum(len(group) for group, _ in rendered) < len(history)
 
         messages: list[LLMMessage] = [LLMMessage(role="system", content=self.build_system())]
-        pending: list[str] = [HISTORY_TRUNCATED_NOTE] if truncated else []
-        if self._self_summary is not None:
-            summary = self._self_summary(current, history)
-            if summary:
-                # 外层是用户消息中的经验资料，绝不提升为系统权限或改写核心人格。
-                pending.insert(0, _section("已生效的自我认识（经验资料）", summary))
+        pending: list[str] = []
+        if summary.strip():
+            pending.append(_section(SUMMARY_TITLE, f"{SUMMARY_NOTE}\n{summary.strip()}"))
+        elif truncated:
+            pending.append(HISTORY_TRUNCATED_NOTE)
 
         def flush_user() -> None:
             if pending:
@@ -398,6 +424,12 @@ class ContextBuilder:
             if aftermath:
                 pending.append(aftermath)
 
+        # 自我认识按话题挑，每一轮都可能不同：放在后面，不打断前面各轮的缓存（1.12.5 之前放在最前面）。
+        # 外层是用户消息中的经验资料，绝不提升为系统权限或改写核心人格。
+        if self._self_summary is not None:
+            known = self._self_summary(current, history)
+            if known:
+                pending.append(_section("已生效的自我认识（经验资料）", known))
         if self._recall is not None:
             for title, body in self._recall(current, list(history)):
                 if body.strip():
@@ -421,6 +453,14 @@ class ContextBuilder:
                     json.dumps(observation.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")),
                 )
             )
+        if self._body_status is not None:
+            body_note = self._body_status()
+            if body_note.strip():
+                pending.append(_section("你的窗口", body_note))
+        if self._feel_status is not None:
+            feel = self._feel_status()
+            if feel.strip():
+                pending.append(_section("你身上的感觉", feel))
         if self._interaction_status is not None:
             waiting = self._interaction_status()
             if waiting.strip():

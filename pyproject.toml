@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "augustine-text-interface"
-version = "1.11.0"
+version = "1.14.2"
 description = "Augustine — Text Interface (ATI): 具有持续记忆、自主活动和窗口控制能力的桌面 AI 角色程序"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -16,6 +16,12 @@ dependencies = [
     # Anthropic 官方 SDK，只有 type = "anthropic" 的模型后端（Claude 原生接口）使用。
     # 1.x 是目前有文档可依的主版本；升级到新的主版本前要先核对接口变化。
     "anthropic>=1.0,<2",
+    # P17：读工作区里的 PDF、Word（.docx）、PPT（.pptx）。电子书（.epub）只用标准库。
+    "pypdf>=5.0",
+    "python-docx>=1.1",
+    "python-pptx>=1.0",
+    # 1.14.1：HTTPS 用操作系统自己的证书校验（Windows 缺的根证书会像浏览器一样自动下载）。
+    "truststore>=0.10",
 ]
 
 [project.optional-dependencies]

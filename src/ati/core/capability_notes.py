@@ -58,9 +58,18 @@ def limits_of(name: str, limits: LimitsSection) -> str:
         if limits.max_pop_outs_per_hour <= 0:
             return "用户现在设成不让你弹出来（用了会被拒绝）。"
         return (
-            f"每小时最多 {limits.max_pop_outs_per_hour} 次，一次最多挡 {_number(limits.max_pop_out_seconds)} 秒；"
+            f"每小时最多 {limits.max_pop_outs_per_hour} 次；填了秒数的最多挡 {_number(limits.max_pop_out_seconds)} 秒，"
+            f"不填就一直挡着等你用 pop_back 回去，最长 {_number(limits.max_pop_out_minutes)} 分钟；"
             "用户开着免打扰时不行。"
         )
+    if name == "pin_window":
+        if limits.max_pins_per_hour <= 0:
+            return "用户现在设成不让你自己改置顶（用了会被拒绝）。"
+        wait = limits.pin_wait_after_user_minutes
+        rule = f"用户亲手改了置顶之后，过 {limits.pin_retry_after_user_seconds} 秒你可以改回去"
+        if wait > 0:
+            rule += f"；你改的被用户连着改回去 {limits.pin_times_before_wait} 次之后，{wait} 分钟里不能再改回去"
+        return f"每小时最多改 {limits.max_pins_per_hour} 次；{rule}。"
     if name == "shout":
         return f"字最大 {limits.max_shout_font_size} pt。"
     return ""

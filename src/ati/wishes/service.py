@@ -8,7 +8,7 @@
 - 直接放在「收到的」里、不在哪件东西文件夹里的文件：也告诉她多了什么；
 - 用户在「设置」→「她想要的」里点「不给」：同样告诉她，可以写一句原因。
 
-她现在还打不开文件看内容（P17 的工作区才能看），告诉她的时候照实说。
+她能不能打开文件看内容（P17 的 read_file，并且工作区是默认的这个）由 can_read 决定，告诉她的时候照实说。
 文件刚放进来可能还在复制：大小两次检查都一样才算放好了。程序没开着时放进来的，下次启动时也会发现。
 
 只在 GUI 主线程里用（和 MemoryStore 同一个数据库连接）。
@@ -113,15 +113,19 @@ class WishService(QObject):
         publish: Callable[[Event], None],
         clock: Callable[[], float] = time.time,
         watch: bool = True,
+        can_read: Callable[[], bool] = lambda: False,
         parent: QObject | None = None,
     ) -> None:
+        """can_read：她现在能不能用 read_file 打开「收到的」里的文件（开放了，并且工作区就是这个文件夹）。"""
         super().__init__(parent)
         self.store = store
+        self._can_read = can_read
         self.workspace = Path(workspace)
         self._publish = publish
         self._clock = clock
         #: 刚看到、还没确认放好的文件：相对路径 → 大小
         self._settling: dict[str, int] = {}
+        self._closed = False
         self._watcher: QFileSystemWatcher | None = None
         self._settle_timer = QTimer(self)
         self._settle_timer.setSingleShot(True)
@@ -151,9 +155,13 @@ class WishService(QObject):
         return self.workspace / RECEIVED
 
     def close(self) -> None:
+        # 关掉之后文件夹的变化（例如退出时删掉临时文件夹）不能再触发查看：记忆库已经关了
+        self._closed = True
         self._settle_timer.stop()
         if self._poll is not None:
             self._poll.stop()
+        if self._watcher is not None:
+            self._watcher.blockSignals(True)
 
     # ---- 她要 ----
 
@@ -207,7 +215,8 @@ class WishService(QObject):
     # ---- 收到的文件 ----
 
     def _soon(self) -> None:
-        self._settle_timer.start(SETTLE_MS)
+        if not self._closed:
+            self._settle_timer.start(SETTLE_MS)
 
     def _watch_folders(self) -> None:
         if self._watcher is None or not self.received_dir.is_dir():
@@ -234,6 +243,8 @@ class WishService(QObject):
 
     def scan(self) -> list[Event]:
         """看看「收到的」里有没有新放好的文件；有就记下、告诉她。返回发出去的事件。"""
+        if self._closed:
+            return []
         self._watch_folders()
         known = {row["path"] for row in self.conn.execute("SELECT path FROM received_files")}
         current = self._files()
@@ -286,7 +297,10 @@ class WishService(QObject):
             listing = "、".join(f"{path}（{kind_of(path)}，{human_size(size)}）" for path, size in loose)
             details.append(f"工作区「{RECEIVED}」文件夹里多了：{listing}（不在哪件你想要的东西的文件夹里）。")
         if details:
-            details.append("现在你还打不开文件看里面的内容，只知道文件名、种类和大小。")
+            if self._can_read():
+                details.append(f"想看里面的内容，可以用 read_file 打开（路径从「{RECEIVED}/」开始写）。")
+            else:
+                details.append("现在你还打不开文件看里面的内容，只知道文件名、种类和大小。")
             event = Event(WISH_ANSWERED, tuple(details))
             log.info("收到的文件：%s", "；".join(details[:-1]))
             self._publish(event)

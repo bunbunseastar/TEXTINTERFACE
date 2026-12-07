@@ -38,8 +38,11 @@ blank_line_after_seconds = 60 # 新的一段文字和上一段隔了这么多秒
 chars_per_second = 12         # 逐字输出的默认速度（每秒几个字）
 
 [agent]
-max_history_turns = 30        # 每次最多把最近多少轮对话交给模型
+max_history_turns = 20        # 每次最多把最近多少轮对话的原文交给模型。攒到这么多轮时最早的一半压进摘要，
+                              # 平时给的是一半到这么多轮之间。越小越省（「设置」→「对话长度」里也能改）
 max_history_chars = 24000     # 交给模型的近期对话总长度上限（字符）
+summarize_history = true      # 挪出去的老对话压成摘要（用「记忆」的模型，每压一批调用一次）。false = 直接不给
+max_summary_chars = 1500      # 摘要最多多少字
 max_retries = 2               # 模型调用失败或输出无效时，最多再试几次（上限 5）
 retry_backoff_seconds = 1.5   # 网络类失败后等多久再试。每多试一次，等待时间翻倍
 max_actions_per_decision = 20 # 模型一次决定里最多可以有多少个动作
@@ -115,6 +118,7 @@ checkup_days = 30       # 第一次睡觉时做基线体检，之后的最短间
 #   L4 环境感知：再加 观察自己的窗口、看时间、知道电脑前有没有人
 #   L5 互动：再加 给你出选项、画小图（可以设成能点）、收回选项
 #   L6 学习：再加 搜索、读网页（只读）、记下想了解的事、自己去学、不学某件事（还要在「设置」→「上网」里选好搜索服务）
+#   L7 电脑：再加 看工作区里的文件、读文件、设闹钟、取消闹钟、用默认浏览器打开网页、锁屏（每一样也可以单独开放）
 initial_level = "L5"
 
 [environment]
@@ -153,6 +157,46 @@ max_reads_per_session = 3         # 学一次最多读几个网页
 goals_per_night = 3               # 每晚写日记时最多想到几件想了解的事（0 表示不想）
 max_open_goals = 30               # 还没学的事最多留几件
 max_learned_confidence = 0.6      # 网上学来的东西可信度最高多少
+
+[computer]
+# 操控电脑（P17）。每一样还要 permissions.toml 允许，并且在「设置」→「能力」里开放（L7「电脑」，可以逐项开放）。
+# 下面是默认值；在「设置」→「电脑」里改了的保存在 data/computer.json，以那里为准。
+workspace = ""                    # 她能看的文件夹；空着用数据文件夹里的 workspace/<人设>（她收到的东西也在那里）
+max_reads_per_day = 40            # 每天最多读几个文件（每读一次调用一次摘录或看图的模型）
+part_chars = 8000                 # 文字文件一段多少字，太长的分段读
+max_digest_chars = 2000           # 摘录最多多少字
+max_file_mb = 50                  # 能读的文件最大多少 MB（视频不算，只抽几帧）
+video_frames = 4                  # 看视频时抽几帧
+ffmpeg_path = ""                  # ffmpeg 的位置；空着先找程序下载的那份，再找系统里装的
+confirm_open_url = true           # 她用默认浏览器打开网页之前先问你
+max_open_urls_per_day = 10
+max_locks_per_day = 3
+max_alarms_per_day = 10
+max_alarm_days = 30               # 闹钟最远设到几天以后
+alarm_sound = true                # 闹钟响的时候放声音
+
+[plain_talk]
+# 去 AI 腔（1.13.0）：按模型开关。这里没写的模型，国产模型默认开、其他默认关。
+# 「模型配置」页里改的存在 data/plain_talk.json，以那里为准。
+# 写法："服务/模型" = true/false，例如 "deepseek/deepseek-chat" = false
+models = {}
+threshold = 3.0           # 毛病的分数到多少就让她重说一次
+redo = true               # 到门槛时让她重说一次（多一次调用）；关掉就只靠提示词
+fix_punctuation = false   # 显示之前把破折号换成逗号（只改标点）
+
+[motion]
+# 运动感知（P18）：被按、被拖、被晃之后她身上留下的感觉。「设置」→「运动感知」里改的存在 data/motion.json。
+enabled = true            # 总开关：关掉就不算体感、按住也不叫醒她（原来的挪、晃、缩放、连点照旧）
+glide = true              # 甩出去会滑：快速拖动后松手，窗口顺着往前滑一段、减速停下
+heavy_drag = true         # 拖着有分量：拖动时窗口稍微落后于鼠标（Windows）
+glow = true               # 按住的地方发光
+wake_mid_drag = false     # 拖到一半就叫醒她一次（多花调用）
+long_press_seconds = 1.5  # 按住多久松开才告诉她「被按住了」
+mid_drag_seconds = 3.0    # 拖了多久算「拖到一半」
+pressure_half_life = 20.0 # 被按的地方压感减半要几秒
+dizzy_half_life = 40.0    # 被晃的晕减半要几秒
+glide_max_px = 400        # 甩出去最多滑多远（像素）
+drag_weight = 0.35        # 拖着的分量：0 跟手，越大越沉（最多 0.8）
 
 [logging]
 level = "INFO"            # DEBUG / INFO / WARNING / ERROR / CRITICAL

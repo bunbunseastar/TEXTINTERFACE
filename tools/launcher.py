@@ -53,7 +53,7 @@ def pause() -> None:
 
 #: 程序运行需要的组件（导入名）。pyproject.toml 的 dependencies 增加内容时要同步加在这里：
 #: 已经装好环境的电脑靠它发现「少了新增的组件」并自动补装。
-REQUIRED_MODULES = ("PySide6", "pydantic", "anthropic")
+REQUIRED_MODULES = ("PySide6", "pydantic", "anthropic", "pypdf", "docx", "pptx", "truststore")
 
 
 def missing_modules() -> list[str]:

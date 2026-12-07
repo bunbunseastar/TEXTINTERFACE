@@ -229,3 +229,83 @@ def test_choices_nobody_clicked_and_a_broken_picture(qapp, tmp_path):
     finally:
         page.close()
         database.close()
+
+
+def test_chat_keeps_her_size_color_and_window_moves(qapp, tmp_path):
+    """1.12.8，用户：「聊天记录里还想保留她的字号，颜色，以及窗口动作（晃动，放大缩小，调透明度）」。"""
+    from ati.actions import ActionResult
+    from ati.core.protocol import parse_model_output
+    from ati.dev.chat_page import render_chat
+
+    database = MemoryDatabase(tmp_path)
+    store = MemoryStore(database, clock=lambda: at(8, 10, 1))
+    store.start_session("test")
+    try:
+        def result(action, data=None, status="ok", code="ok"):
+            return ActionResult(batch_id=1, index=0, action=action, status=status, code=code, data=data)
+
+        actions = [
+            {"action": "type_text", "params": {"text": "[测试] 平常的一句"}},
+            {"action": "set_font_size", "params": {"size": 99}},
+            {"action": "set_text_color", "params": {"color": "#FF8800"}},
+            {"action": "type_text", "params": {"text": "[测试] 大一点的橙字"}},
+            {"action": "wiggle", "params": {"kind": "shake", "times": 3}},
+            {"action": "resize_window", "params": {"width": 9000, "height": 500}},
+            {"action": "set_opacity", "params": {"opacity": 0.6}},
+            {"action": "shout", "params": {"text": "[测试] 喂！"}},
+            {"action": "pin_window", "params": {"on": True}},
+            {"action": "set_opacity", "params": {"opacity": 0.01}},
+        ]
+        turn = Turn(number=1, event="user_message", texts=("[测试] 来",), at=at(8, 10))
+        turn.decision = parse_model_output(json.dumps({"actions": actions}, ensure_ascii=False))
+        turn.style = (11, "#b8e6bd")
+        turn.results = [
+            result("type_text", {"characters": 9}),
+            result("set_font_size", {"size": 72, "requested_size": 99, "clamped": True}),
+            result("set_text_color", {"color": "#ff8800"}),
+            result("type_text", {"characters": 11}),
+            result("wiggle", {"kind": "shake", "times": 3}),
+            result("resize_window", {"width": 1700, "height": 500, "requested_width": 9000, "requested_height": 500, "clamped": True}),
+            result("set_opacity", {"opacity": 0.6, "requested_opacity": 0.6, "clamped": False}),
+            result("shout", {"characters": 6, "size": 160, "requested_size": None, "clamped": False, "font_size_after": 72}),
+            result("pin_window", {"on": True, "changed": True, "used_this_hour": 1, "per_hour": 6}),
+            result("set_opacity", status="denied", code="nope"),
+        ]
+        store.record_turn(turn)
+        items = store.chat_on("2026-12-08")
+        said = [item for item in items if item["kind"] == "message" and item["role"] == "character"]
+        assert [(i["text"], i["font_size"], i["color"]) for i in said] == [
+            ("[测试] 平常的一句", 11, "#b8e6bd"),
+            ("[测试] 大一点的橙字", 72, "#ff8800"),  # 实际生效的字号（被限制到 72）
+            ("[测试] 喂！", 160, "#ff8800"),
+        ]
+        assert said[-1]["shout"] is True
+        moves = [item["action"] for item in items if item["kind"] == "window"]
+        assert moves == ["wiggle", "resize_window", "set_opacity", "pin_window"]  # 被拒绝的不算
+
+        html_text, _ = render_chat(items, ("阿禾", "阿岚"), with_date=False)
+        assert "font-size:11pt; color:#b8e6bd; background-color:#101411;" in html_text
+        assert "font-size:48pt; color:#ff8800" in html_text  # 喊的那句太大，缩到 48pt
+        for words in ("（阿岚把窗口左右晃了 3 下）", "（阿岚把窗口调成 1700×500）", "（阿岚把窗口透明度调到 0.6）", "（阿岚把窗口置顶）", "（喊）"):
+            assert words in html_text, words
+    finally:
+        database.close()
+
+
+def test_old_records_get_their_style_from_the_days_changes(tmp_path):
+    """1.12.8 之前的记录没有记字号颜色：按那天改字号、改颜色的先后推算。"""
+    database = MemoryDatabase(tmp_path)
+    store = MemoryStore(database)
+    store.start_session("test")
+    try:
+        first = store.record_event("user_message", at=at(9, 9))
+        message(store, first, at(9, 9), "character", "[测试] 改之前")
+        act(store, first, at(9, 9), "type_text", {"characters": 6})
+        act(store, first, at(9, 9), "set_text_color", {"color": "#AABBCC"})
+        second = store.record_event("user_message", at=at(9, 10))
+        message(store, second, at(9, 10), "character", "[测试] 改之后")
+        act(store, second, at(9, 10), "type_text", {"characters": 6})
+        said = [(i["text"], i["color"]) for i in store.chat_on("2026-12-09") if i["kind"] == "message"]
+        assert said == [("[测试] 改之前", None), ("[测试] 改之后", "#aabbcc")]
+    finally:
+        database.close()

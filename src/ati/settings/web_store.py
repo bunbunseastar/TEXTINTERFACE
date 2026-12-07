@@ -16,7 +16,14 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, ValidationError
 
-from ati.settings.manager import LearningSection, WebSection
+from ati.settings.manager import (
+    AgentSection,
+    ComputerSection,
+    LearningSection,
+    MotionSection,
+    PlainTalkSection,
+    WebSection,
+)
 from ati.settings.model_choices import write_text_atomically
 
 FILENAME = "web.json"
@@ -92,3 +99,35 @@ class LearningStore(SectionStore):
     FILENAME = "learning.json"
     SECTION = LearningSection
     LABEL = "学习设置"
+
+
+class ComputerStore(SectionStore):
+    """data/computer.json：「设置」→「电脑」里保存的设置（工作区文件夹、打开网页前问不问……）。"""
+
+    FILENAME = "computer.json"
+    SECTION = ComputerSection
+    LABEL = "电脑设置"
+
+
+class AgentStore(SectionStore):
+    """data/agent.json：「设置」→「对话长度」里保存的设置（给几轮原文、压不压摘要……）。1.12.5。"""
+
+    FILENAME = "agent.json"
+    SECTION = AgentSection
+    LABEL = "对话长度设置"
+
+
+class PlainTalkStore(SectionStore):
+    """data/plain_talk.json：「模型配置」页里的「去 AI 腔」（哪些模型开着、门槛……）。1.13.0。"""
+
+    FILENAME = "plain_talk.json"
+    SECTION = PlainTalkSection
+    LABEL = "去 AI 腔设置"
+
+
+class MotionStore(SectionStore):
+    """data/motion.json：「设置」→「运动感知」里保存的设置（甩出去会滑、拖着有分量……）。P18，1.14.0。"""
+
+    FILENAME = "motion.json"
+    SECTION = MotionSection
+    LABEL = "运动感知设置"

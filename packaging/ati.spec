@@ -9,6 +9,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
+
 ROOT = Path(SPECPATH).resolve().parent
 BUILD = ROOT / "build"
 ICON = BUILD / "ati.icon.ico"
@@ -22,6 +24,8 @@ datas = [
     (str(ROOT / "src" / "ati" / "builtin_prompts"), "ati/builtin_prompts"),
     (str(ROOT / "src" / "ati" / "persona_template"), "ati/persona_template"),
 ]
+# P17：python-docx、python-pptx 打开文件时要用到包里自带的模板和 XML 定义
+datas += collect_data_files("docx") + collect_data_files("pptx")
 record = BUILD / "seed" / "source_project.txt"
 if record.is_file():
     datas.append((str(record), "seed"))
@@ -31,7 +35,8 @@ a = Analysis(
     pathex=[str(ROOT / "src")],
     binaries=[],
     datas=datas,
-    hiddenimports=[],
+    # 读 PDF、Word、PPT 的库只在读文件时才导入
+    hiddenimports=["pypdf", "docx", "pptx", "truststore"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

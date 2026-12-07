@@ -54,6 +54,8 @@ class RunCounts:
     failed_turns: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    #: 输入里命中缓存的 token（1.12.5）
+    cached_tokens: int = 0
     consolidations: int = 0
     by_trigger: dict[str, int] = field(default_factory=dict)
 
@@ -67,6 +69,8 @@ class DayCounts:
     failed_turns: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    #: 输入里命中缓存的 token（1.12.5）
+    cached_tokens: int = 0
 
 
 class RuntimeStats:
@@ -93,6 +97,7 @@ class RuntimeStats:
         counts.turns += 1
         counts.model_requests += int(getattr(turn, "attempts", 0) or 0)
         counts.prompt_tokens += int(getattr(turn, "prompt_tokens", 0) or 0)
+        counts.cached_tokens += int(getattr(turn, "cached_tokens", 0) or 0)
         counts.completion_tokens += int(getattr(turn, "completion_tokens", 0) or 0)
         if getattr(turn, "decision", None) is None:
             counts.failed_turns += 1
@@ -124,6 +129,7 @@ def count_today(activity_path: Path, today: dt.date | None = None) -> DayCounts:
         counts.turns += 1
         counts.model_requests += _int(record.get("attempts"))
         counts.prompt_tokens += _int(record.get("prompt_tokens"))
+        counts.cached_tokens += _int(record.get("cached_tokens"))
         counts.completion_tokens += _int(record.get("completion_tokens"))
         if record.get("failure"):
             counts.failed_turns += 1

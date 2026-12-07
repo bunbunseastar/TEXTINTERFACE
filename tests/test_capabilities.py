@@ -27,17 +27,19 @@ from ati.memory.actions import MEMORY_ACTION_NAMES
 from ati.settings import PermissionsConfig
 from ati.learning.actions import LEARNING_ACTION_NAMES
 from ati.web.actions import WEB_ACTION_NAMES
+from ati.computer.actions import COMPUTER_ACTION_NAMES
 
 
 def test_levels_cover_every_action_exactly_once():
     every_action = (
         set(ACTION_NAMES) | set(ENVIRONMENT_ACTION_NAMES) | set(MEMORY_ACTION_NAMES) | set(INTERACTION_ACTIONS)
         | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES) | set(BODY_LANGUAGE_ACTIONS) | {WANT}
+        | set(COMPUTER_ACTION_NAMES)
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
     assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION}
     assert set(CAPABILITY_NAMES) == set(ALL_CAPABILITIES)
-    assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6"]
+    assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"]
 
 
 def test_levels_follow_the_users_order():
@@ -50,24 +52,32 @@ def test_levels_follow_the_users_order():
     assert "move_window" in capabilities_up_to("L3") and "move_window" not in capabilities_up_to("L2")
     assert {"observe_body", "get_time", "get_idle_state"} <= set(capabilities_up_to("L4"))
     assert "get_time" not in capabilities_up_to("L3")
-    assert capabilities_up_to("L6") == ALL_CAPABILITIES
-    assert set(capabilities_up_to("L5")) == set(ALL_CAPABILITIES) - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
+    assert capabilities_up_to("L7") == ALL_CAPABILITIES
+    assert set(capabilities_up_to("L6")) == set(ALL_CAPABILITIES) - set(COMPUTER_ACTION_NAMES)
+    assert set(capabilities_up_to("L5")) == (
+        set(ALL_CAPABILITIES) - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES) - set(COMPUTER_ACTION_NAMES)
+    )
     assert set(capabilities_up_to("L4")) == (
         set(ALL_CAPABILITIES) - set(INTERACTION_ACTIONS) - {WANT} - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
+        - set(COMPUTER_ACTION_NAMES)
     )
     # P16：喊一句在 L2，抖一下和弹出来在 L3，向用户要东西在 L5
     assert level_of("shout") == "L2" and level_of("wiggle") == "L3" and level_of("pop_out") == "L3"
     assert level_of(WANT) == "L5"
     assert level_of("get_time") == "L4" and level_of(SCHEDULE_WAKE) == "L1" and level_of("wait") == "L1"
     assert level_of("web_read") == level_of("start_learning") == "L6" and level_of("nope") is None
+    # P17：电脑是新的一级 L7，默认的初始等级（L5）不含它
+    assert all(level_of(name) == "L7" for name in COMPUTER_ACTION_NAMES)
     with pytest.raises(ValueError):
-        capabilities_up_to("L7")
+        capabilities_up_to("L8")
 
 
-def test_old_level_l7_in_config_still_works():
+def test_level_l7_is_the_computer_and_not_on_by_default():
     from ati.settings.manager import CapabilitiesSection
 
-    assert CapabilitiesSection(initial_level="L7").initial_level == "L6"
+    # 1.9.0 的 L7（自主学习）在 1.9.2 并进了 L6；1.12.0 起 L7 是「电脑」
+    assert CapabilitiesSection(initial_level="L7").initial_level == "L7"
+    assert CapabilitiesSection().initial_level == "L5"
 
 
 def test_describe_level():

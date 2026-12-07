@@ -110,22 +110,32 @@ def _load_sdk() -> Any:
     return anthropic
 
 
-def split_messages(messages: list[LLMMessage]) -> tuple[str, list[dict[str, str]]]:
-    """把统一格式的消息拆成 Claude 接口需要的 system 文字和 user / assistant 交替的对话。"""
+def split_messages(messages: list[LLMMessage]) -> tuple[str, list[dict[str, Any]]]:
+    """把统一格式的消息拆成 Claude 接口需要的 system 文字和 user / assistant 交替的对话。
+    带图片的消息写成内容块（先图片，后文字）。"""
     system_parts: list[str] = []
-    turns: list[dict[str, str]] = []
+    turns: list[dict[str, Any]] = []
+    images: list[list[Any]] = []
     for message in messages:
-        if not message.content.strip():
+        if not message.content.strip() and not message.images:
             continue
         if message.role == "system":
             system_parts.append(message.content)
         elif turns and turns[-1]["role"] == message.role:
             # Claude 要求 user 和 assistant 严格交替：相邻的同一方消息合并成一条
             turns[-1]["content"] += "\n\n" + message.content
+            images[-1] += message.images
         else:
             turns.append({"role": message.role, "content": message.content})
+            images.append(list(message.images))
     if not turns or turns[0]["role"] != "user" or turns[-1]["role"] != "user":
         raise LLMProviderError("发给 Claude 的对话必须以用户消息开头，并以用户消息结尾")
+    for turn, pictures in zip(turns, images):
+        if pictures:
+            turn["content"] = [
+                {"type": "image", "source": {"type": "base64", "media_type": p.media_type, "data": p.data}}
+                for p in pictures
+            ] + [{"type": "text", "text": turn["content"] or "（见图）"}]
     return "\n\n".join(system_parts), turns
 
 
@@ -304,6 +314,7 @@ class AnthropicProvider(HttpProvider):
                 # input_tokens 只是没有命中缓存的部分；三项相加才是这次输入的总量
                 prompt_tokens=_count(getattr(usage, "input_tokens", None)) + cache_read + cache_written,
                 completion_tokens=_count(getattr(usage, "output_tokens", None)),
+                cached_tokens=cache_read,
             ),
             structured_mode=("json_schema" if structured else "none") if request.response_schema is not None else None,
             truncated=stop_reason == "max_tokens",

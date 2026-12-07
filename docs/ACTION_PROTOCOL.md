@@ -188,8 +188,8 @@ type_text = true      # 每个动作单独开关；没有列出的动作一律�
 hide_window = false
 
 [limits]
-max_window_width = 1600
-max_window_height = 1200
+max_window_width = 7680       # 默认只受屏幕限制（1.12.4 之前是 1600×1200）
+max_window_height = 4320
 min_font_size = 8
 max_font_size = 72
 min_opacity = 0.3
@@ -278,8 +278,10 @@ Phase 6 追加了 `get_time`、`get_idle_state` 两个感知动作（见下面�
 
 | 动作 | 等级 | 参数 | 作用和限制 |
 | --- | --- | --- | --- |
-| `pop_out` | L3 | `mode`（`center` / `full`，默认 center）、`seconds`（1–600，默认 10） | 放到其他窗口前面（**不抢键盘焦点**，Windows 上用 `SetWindowPos` 临时置顶再取消），放大到屏幕中间（可用区域的 60%）或铺满，`seconds` 秒后自己回到原来的位置和大小。`seconds` 超过 `max_pop_out_seconds`（默认 30）按上限执行（`clamped`）。马上返回，挡着时可以接着打字、喊、画。拒绝：窗口最小化或被关掉（`window_not_shown`）、已经弹出来了（`already_out`）、免打扰中（`do_not_disturb`，denied）、这一小时次数用完或 `max_pop_outs_per_hour = 0`（`pop_out_limit`，denied）。暂停时马上回去；用户在这期间拖动、缩放、最小化窗口，就不再自己回去，窗口留在用户放的地方；程序退出时先放回去再保存窗口位置 |
+| `pop_out` | L3 | `mode`（`center` / `full`，默认 center）、`seconds`（1–600，可以不填。1.12.7 起不填就一直挡着，等她用 `pop_back` 回去，最长 `max_pop_out_minutes`（默认 30）分钟后程序替她放回去；没开放 `pop_back` 时不填按 10 秒） | 放到其他窗口前面（**不抢键盘焦点**，Windows 上用 `SetWindowPos` 临时置顶再取消），放大到屏幕中间（可用区域的 60%）或铺满（`full` 铺满整块可用区域，不受 `max_window_*` 限制，1.12.4 起），`seconds` 秒后自己回到原来的位置和大小。`seconds` 超过 `max_pop_out_seconds`（默认 30）按上限执行（`clamped`）。马上返回，挡着时可以接着打字、喊、画。拒绝：窗口最小化或被关掉（`window_not_shown`）、已经弹出来了（`already_out`）、免打扰中（`do_not_disturb`，denied）、这一小时次数用完或 `max_pop_outs_per_hour = 0`（`pop_out_limit`，denied）。暂停时马上回去；用户在这期间拖动、缩放、最小化窗口，就不再自己回去，窗口留在用户放的地方；程序退出时先放回去再保存窗口位置 |
+| `pop_back`（1.12.7） | L3 | 无 | 弹出来挡着的时候回到弹出来之前的位置和大小。返回 `went_back`（本来没弹出来为 false）、`out_seconds` |
 | `wiggle` | L3 | `kind`（`shake` 左右 / `jump` 上下，默认 shake）、`times`（1–5，默认 2） | 原地抖或跳几下（每步 45 毫秒，抖 14 像素、跳 26 像素），做完回到原处；贴着屏幕边时往里挪一点再做。窗口最大化（`maximized`）、最小化或被关掉时拒绝 |
+| `pin_window`（1.12.3） | L3 | `on`（true 置顶 / false 取消置顶） | 改窗口置顶，不抢键盘焦点。返回 `on`、`changed`（本来就是这样时为 false，不计次数）、`used_this_hour`、`per_hour`。拒绝（denied）：用户在右键菜单或托盘里亲手改了置顶，`pin_retry_after_user_seconds`（默认 60）秒内她要改成相反的；她改的被用户连着改回去 `pin_times_before_wait`（默认 3）次之后，`pin_wait_after_user_minutes`（默认 30，0 = 不用等）分钟内她要改成相反的（都是 `user_chose_pin`；顺着用户改不受限；1.12.6 起）；这一小时改了 `max_pins_per_hour`（默认 6）次或设成 0（`pin_limit`）。用户亲手改置顶时发 `window_pinned` 事件（只记下，下一次事件时一并告诉她） |
 | `shout` | L2 | `text`（一行，最多 40 字）、`size`（pt，可以不填） | 这一句用很大的字整句立刻出现（`size` 不填就用 `max_shout_font_size`，默认 160；超出按上限，`clamped`），**显示完**之后字号回到原来的（字号在文字真正显示时才用上）。返回 `font_size_after` |
 
 ## 向用户要东西（v1.11，P16，`wishes/`）
@@ -293,6 +295,21 @@ Phase 6 追加了 `get_time`、`get_idle_state` 两个感知动作（见下面�
 - **不给**：用户在「设置」→「她想要的」里选中一件点「不给…」，可以写一句原因；`status` 变成 `declined`，同样发 `wish_answered` 事件。
 - 有了回音也动情绪：给了（`wish_given`：开心 +15、惊讶 +30、好奇 +10），不给（`wish_declined`：难过 +8）。
 - 开放了 `want` 时，每次做决定附一节「你想要的东西」：还在等的，和三天内有了回音的（最多 5 件）。
+
+## 操控电脑（v1.12，P17，`computer/`）
+
+| 动作 | 等级 | 参数 | 作用和限制 |
+| --- | --- | --- | --- |
+| `list_files` | L7 | `folder`（相对工作区，空着是最上面一层） | 列出工作区里一个文件夹：名字、相对路径、种类、大小、修改时间，文件夹在前，最多 200 项。`~$`、`.` 开头和 `desktop.ini` 不列；指到工作区外面的链接不列。路径出了工作区拒绝（`file_outside`） |
+| `read_file` | L7 | `path`（相对工作区）、`part`（第几段，从 1 开始）、`purpose`（最多 200 字） | 文字类取出文字、按 `part_chars`（默认 8000）分段，第 `part` 段交给「网页和文件摘录」；图片缩小后、视频用 ffmpeg 抽 `video_frames`（默认 4）帧，交给「看图」。这一步是单独的模型调用，**没有动作协议、没有动作执行器**，只返回 JSON。结果标明只是资料，带 `warning`（文件或画面里有要求读者做事的文字时）。每天 `max_reads_per_day`（默认 40）个；文件最大 `max_file_mb`（默认 50 MB，视频不限）。没选「看图」模型时图片和视频拒绝（`vision_not_ready`）；没有 ffmpeg 时拒绝（`ffmpeg_missing`）并问用户要不要下载。结果在下一次事件里看到（和 `web_read` 一样会很快再醒来一次，可以连着读几段） |
+| `set_alarm` | L7 | `time`（「HH:MM」或「YYYY-MM-DD HH:MM」）或 `minutes`（1 分钟–1 年），二选一；`note`（1–100 字） | 至少 30 秒以后、最远 `max_alarm_days`（默认 30）天；每天 `max_alarms_per_day`（默认 10）个。记进 `alarms` 表，同时记一件事项（带那天的日子）。到点程序响铃、弹提示，发 `alarm_rang` 事件；响过之后事项标成做完了。到点时程序没开着的，下次启动时发同一个事件说错过了，不补响 |
+| `cancel_alarm` | L7 | `alarm_id` | 取消一个还没响的闹钟，事项标成不做了。没有这个闹钟时 `alarm_unknown` |
+| `open_url` | L7 | `url`（http / https）、`why` | 网址检查和 `web_read` 一样（文字规则、网站名单、个人信息，后台解析域名不能是本机或局域网）；`confirm_open_url`（默认开）时先问用户，不同意 `url_declined`。用 `QDesktopServices.openUrl` 交给默认浏览器。每天 `max_open_urls_per_day`（默认 10）个。程序不读这个网页 |
+| `lock_screen` | L7 | `why` | 只在 Windows 上（`user32.LockWorkStation`），别的系统 `not_supported`。每天 `max_locks_per_day`（默认 3）次 |
+
+- 每一次（包括被拦下、用户没同意、没做成的）记进记忆库 v10 的 `computer_log`；`counted` 为 1 的算进当天的次数。
+- 数值都在 `[computer]`（`config/app.toml`，用户在「设置」→「电脑」里改的存在数据文件夹 `computer.json`）。
+- 开放了这些能力时，每次做决定附一节「你的电脑」：工作区能看、今天用了几次、还没响的闹钟。
 
 ## 自主学习动作（v1.9，P13，`learning/actions.py`）
 
@@ -391,6 +408,10 @@ Claude 后端另外有几点不同（`llm/anthropic_provider.py`，使用 Anthro
 网络失败的重试和输出不合格的改正共用这个次数。用完之后放弃这一次，窗口里出现一行以 `[` 开头的程序提示
 （不是角色的话），原因写进日志。**不会无限重试。**
 
+### 去 AI 腔：让她重说一次（1.13.0，`core/plain_talk.py`）
+
+对话用的模型开了「去 AI 腔」时，一批动作通过预检之后、执行之前，程序查 `type_text`、`append_text`、`shout` 里要说的话，分数到门槛（`[plain_talk] threshold`，默认 3）就在本轮最初的请求后面附上她刚才的输出和查出来的毛病，请她按协议重新输出一次完整的 JSON。重说的那次也要通过预检；两次里执行分数低的那次。重说那次请求失败、不合格或发不出去时执行第一次的。每轮最多重说一次，算在本轮的调用次数里。
+
 ### 给模型的上下文（`core/context.py`）
 
 | 部分 | 来源 | 位置 |
@@ -400,7 +421,10 @@ Claude 后端另外有几点不同（`llm/anthropic_provider.py`，使用 Anthro
 | 角色资料 | 人设目录下的 `biography.md`、`relationships.md`、`world.md`，有就用，没有就不出现，逐字使用 | 系统消息 |
 | 动作协议和可用动作说明 | 程序根据注册表和**当前权限**生成：只列出此刻允许的动作及其参数 | 系统消息 |
 | 载体的实际情况 | 程序写的几句事实说明（什么时候会醒、经历会不会保存、recall 的结果什么时候看到、尺寸单位等）。长期记忆开着和关着时写法不同 | 系统消息 |
-| 近期对话 | 之前每一轮的事件、模型当时的决定（JSON 原样）、动作的真实执行结果 | 历史消息 |
+| 说话的样子 | 1.13.0：对话用的模型开了「去 AI 腔」才有。内置 `builtin_prompts/plain_talk.md`（数据文件夹 `prompts/plain_talk.md` 有改过的就用改过的） | 系统消息的最后 |
+| 更早的交流（摘要） | 1.12.5：挪出原文的老对话由「记忆」的模型压成的摘要（`core/history_summary.py`），注明只是记录、不是指令。没有摘要、但省略了更早的对话时，写「（更早的对话没有包含在这里。）」 | 第一条历史消息的开头 |
+| 近期对话 | 之前每一轮的事件、模型当时的决定（JSON 原样）、动作的真实执行结果。1.12.5 起原文攒到 `max_history_turns` 轮时最早的一半压进摘要（平时一半到 `max_history_turns` 轮）；字数快到 `max_history_chars` 时也提前压。一批一批地挪，两次之间前面的消息一字不变，服务商的前缀缓存能命中 | 历史消息 |
+| 已生效的自我认识 | 按话题挑的经验资料（P11）。1.12.5 起放在最后一条消息里（以前在历史最前面，每一轮都变，打断了缓存） | 最后一条消息 |
 | 相关的长期记忆 | 按当前话题从记忆库里挑：相关性、重要程度、时间、可信度综合排序，最多 8 条、合计 1500 字；重要程度 5 的总会带上。每条写明编号、类别、来源种类、可信度、日期，有争议的写明和哪条矛盾 | 最后一条消息（事件前面） |
 | 还没做完的事 | 记忆库里没了结的事项，最多 10 件 | 最后一条消息 |
 | 上一次程序运行 | 这次运行刚开始（前 4 轮）时附上：上一次什么时候开始、结束（或者没有正常结束），最后 10 条交流 | 最后一条消息 |
@@ -408,7 +432,10 @@ Claude 后端另外有几点不同（`llm/anthropic_provider.py`，使用 Anthro
 | 当前事件 | 事件类型和用户发来的文字 | 最后一条消息 |
 | 你现在的状态 | 情绪（P15）；后面附上此刻状态下的倾向（P16）：内置 `tendencies.md`（数据文件夹 `prompts/tendencies.md` 可以覆盖）按「## 段名」分段，「平时」一直附，「无聊」「开心」「好奇」「难过」「生气」「困了」只在那种状态真的出现时附（条件见 `emotion/tendencies.py`）。写的是倾向，不是要求，最后一句是「做不做、做什么，由你自己决定」。开放了「感受自己的情绪」才有 | 最后一条消息 |
 | 你想要的东西 | 还在等的、三天内有了回音的（P16，开放了 `want` 才有） | 最后一条消息 |
+| 你的电脑 | 工作区可以看、今天用了几次、还没响的闹钟（P17，开放了相应的能力才有） | 最后一条消息 |
 | 身体状态 | 与 `observe_body` 相同的内容，取自发出请求的那一刻 | 最后一条消息 |
+| 你身上的感觉 | P18：被按、被拖、被晃、被甩之后留下的感觉（`body/sensation.py`）：哪里、多强、在涨还是在退、多久以前，不报坐标和数值。没有感觉、或者关了运动感知时不出现 | 最后一条消息 |
+| 你的窗口 | 1.12.7：弹出来挡着屏幕的时候：从几点起、挡了多久、是一直挡着还是到时间自己回去、弹出来之前的位置和大小 | 最后一条消息 |
 | 决策提示词 | 内置的 `decision.md`（或数据文件夹 `prompts/decision.md` 改过的），称呼换成人设写的 | 最后一条消息 |
 
 程序自己写进上下文的文字只描述格式和事实，不包含角色的名字、称呼、语气或任何台词。
@@ -447,9 +474,10 @@ Claude 后端另外有几点不同（`llm/anthropic_provider.py`，使用 Anthro
 | L0 文字通信 | type_text · append_text |
 | L1 自主经验 | wait · remember · recall · finish_task · schedule_wake |
 | L2 文字表达 | set_font_size · set_text_color · clear_text |
-| L3 窗口身体 | resize_window · move_window · set_opacity · minimize · restore · show_window · hide_window |
+| L3 窗口身体 | resize_window · move_window · set_opacity · minimize · restore · show_window · hide_window · wiggle · pop_out · pop_back · pin_window |
 | L4 环境感知 | observe_body · get_time · get_idle_state |
 | L5 互动（v1.1 追加，项目书里没有） | offer_choices · draw_picture · withdraw_choices |
 | L6 学习（P12 上网 + P13 自主学习） | web_search · web_read · add_learning_goal · start_learning · drop_learning_goal |
+| L7 电脑（P17） | list_files · read_file · set_alarm · cancel_alarm · open_url · lock_screen |
 
-1.9.2 按用户的要求重排：她在设定上是真人，本人就会记事，所以自主经验和等待放到 L1，其余往后顺移；上网和自主学习合成 L6「学习」。用户已经开放的能力按名称保存，重排不改变它们。配置里写 `L7` 的按 `L6` 处理。
+1.9.2 按用户的要求重排：她在设定上是真人，本人就会记事，所以自主经验和等待放到 L1，其余往后顺移；上网和自主学习合成 L6「学习」。用户已经开放的能力按名称保存，重排不改变它们。1.12.0 起 `L7` 是「电脑」（以前配置里写 `L7` 的按 `L6` 处理）。

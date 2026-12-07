@@ -5,32 +5,43 @@
 """
 from __future__ import annotations
 
+import logging
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QIcon, QMoveEvent, QResizeEvent, QShowEvent
+from PySide6.QtGui import QAction, QCloseEvent, QCursor, QIcon, QMoveEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import QFrame, QMenu, QVBoxLayout, QWidget
 
 from ati.body.terminal.display import TerminalDisplay
 from ati.body.terminal.gestures import (
     CLICK_GAP_MS,
     GESTURE_SETTLE_MS,
+    WINDOW_SHAKEN,
     Sample,
+    count_reversals,
     describe_clicks,
     describe_gesture,
 )
 from ati.body.terminal.input_widget import InputWidget
 from ati.body.terminal.native_frame import apply_title_bar_colors
-from ati.settings.manager import AppearanceSection, WindowSection
+from ati.body.terminal.glow import GlowLayer
+from ati.body.terminal.inertia import Glide, HeavyDrag, glide_target, release_velocity
+from ati.body.terminal.touch import TouchSense, place_in, read_ncl_button_down, region_of_hit
+from ati.core.events import WINDOW_DRAGGING
+from ati.settings.manager import AppearanceSection, MotionSection, WindowSection
 
 PAUSED_SUFFIX = " · 已暂停"
 
 #: 程序或角色改变窗口之后，这么长时间内的变化不算用户的操作
 PROGRAMMATIC_GRACE_SECONDS = 0.8
 
+log = logging.getLogger("ati.body.window")
+
 WINDOW_RESIZED = "window_resized"
 WINDOW_MINIMIZED = "window_minimized"
 WINDOW_RESTORED = "window_restored"
+#: 用户亲手在右键菜单或托盘里改了窗口置顶
+WINDOW_PINNED = "window_pinned"
 
 
 def build_stylesheet(appearance: AppearanceSection) -> str:
@@ -73,8 +84,20 @@ class TerminalWindow(QWidget):
         window: WindowSection,
         appearance: AppearanceSection,
         icon: QIcon | None = None,
+        motion: MotionSection | None = None,
     ) -> None:
         super().__init__()
+        #: 触觉和体感（P18）：按在哪里、按了多久，身上留下的感觉
+        self.touch = TouchSense(motion, parent=self)
+        self.touch.event.connect(self.user_window_event)
+        self.touch.frame_released.connect(self._on_frame_released)
+        #: 甩出去会滑、拖着有分量（P18）
+        self._glide = Glide(self._glide_move, time.monotonic, self)
+        self._glide.finished.connect(self._glide_done)
+        self._gliding = False
+        self._heavy = HeavyDrag(lambda: int(self.winId()), self._drag_weight, self)
+        #: 这一次拖动已经中途告诉过她了
+        self._mid_drag_told = False
         self._base_title = window.title
         self._appearance = appearance
         #: 标题栏深色配色是否生效（取决于操作系统是否支持）
@@ -85,6 +108,12 @@ class TerminalWindow(QWidget):
         self.close_to_tray = False
         #: 用户主动关闭（隐藏）了窗口
         self.hidden_by_user = False
+        #: 用户最近一次亲手改置顶：(置顶没有, time.monotonic())；这次运行里没改过时为 None
+        self.user_pin_choice: tuple[bool, float] | None = None
+        #: 她最近一次自己改成了什么（用户之后又改过就是 None）
+        self.her_pin: bool | None = None
+        #: 用户连着把她改的置顶改回去的时间（time.monotonic()）。用户改了不是她改的那种，就清空（1.12.6）
+        self.pin_reversals: list[float] = []
         #: 在这个时间（time.monotonic()）之前发生的窗口变化是程序或角色造成的
         self._programmatic_until = 0.0
         #: 窗口静止时的位置和大小（用来说明用户把窗口从哪儿拖到哪儿、从多大调成了多大）
@@ -127,6 +156,11 @@ class TerminalWindow(QWidget):
 
         self.setStyleSheet(build_stylesheet(appearance))
 
+        self.glow = GlowLayer(self, lambda: self.touch.feel, appearance.text_color,
+                              lambda: self.input.geometry().top())
+        self.glow.set_enabled(self.touch.settings.enabled and self.touch.settings.glow)
+        self.touch.stirred.connect(self.glow.kick)
+
         # 只是看用户点了哪里，不拦下任何点击
         self.display.viewport().installEventFilter(self)
         self.input.viewport().installEventFilter(self)
@@ -156,6 +190,30 @@ class TerminalWindow(QWidget):
                 self.show()
         self.always_on_top_changed.emit(enabled)
 
+    def user_set_always_on_top(self, enabled: bool) -> None:
+        """用户亲手在右键菜单或托盘里改置顶：用户说了算，记下来（她要隔一会儿才能改回去），也告诉她。
+
+        1.12.6：把她自己改的置顶改回去，算「被关了一次」；连着被关几次由动作那边决定她要等多久。"""
+        now = time.monotonic()
+        self.user_pin_choice = (bool(enabled), now)
+        changed = enabled != self.is_always_on_top
+        reversed_her = changed and self.her_pin is not None and self.her_pin != enabled
+        if reversed_her:
+            self.pin_reversals.append(now)
+        elif changed:
+            self.pin_reversals.clear()
+        self.her_pin = None
+        self.set_always_on_top(enabled)
+        if changed:
+            if reversed_her:
+                did = "取消了你设的置顶" if not enabled else "把你取消的置顶又设上了"
+                detail = f"用户{did}。"
+                if len(self.pin_reversals) > 1:
+                    detail += f"（这是连着第 {len(self.pin_reversals)} 次）"
+            else:
+                detail = "用户把窗口设成了置顶。" if enabled else "用户取消了窗口置顶。"
+            self.user_window_event.emit(WINDOW_PINNED, (detail,))
+
     # ---- 暂停指示 ----
 
     def set_paused_indicator(self, paused: bool) -> None:
@@ -184,7 +242,7 @@ class TerminalWindow(QWidget):
         pin_action.setChecked(self.is_always_on_top)
         # 切换置顶会重建系统窗口，等菜单完全关闭后再执行
         pin_action.triggered.connect(
-            lambda checked: QTimer.singleShot(0, lambda: self.set_always_on_top(checked))
+            lambda checked: QTimer.singleShot(0, lambda: self.user_set_always_on_top(checked))
         )
         menu.addAction(pin_action)
 
@@ -227,6 +285,8 @@ class TerminalWindow(QWidget):
 
     def _geometry_changed(self) -> None:
         """位置或大小变了。用户拖着的时候记下经过的每一处；程序或角色改的不算。"""
+        if self._gliding:
+            return  # 甩出去在滑：是程序动的，也不打断这次拖动的记录
         if not self.isVisible() or self.isMinimized() or self._programmatic() or self._resting is None:
             self._resting = self._sample()
             self._gesture.clear()
@@ -235,17 +295,30 @@ class TerminalWindow(QWidget):
         if not self._gesture:
             resting = self._resting
             self._gesture.append(Sample(time.monotonic(), resting.x, resting.y, resting.width, resting.height))
-        self._gesture.append(self._sample())
+        previous = self._gesture[-1]
+        sample = self._sample()
+        self._gesture.append(sample)
         self._gesture_timer.start()
+        if self.touch.enabled:
+            distance = abs(sample.x - previous.x) + abs(sample.y - previous.y)
+            self.touch.window_moved(distance + abs(sample.width - previous.width) + abs(sample.height - previous.height))
+            seconds = sample.t - previous.t
+            if distance and seconds > 0:
+                self.touch.feel.dragged(distance / seconds, seconds)
+                self.glow.kick()
+            self._maybe_tell_mid_drag()
 
     def _finish_gesture(self) -> None:
         samples, self._gesture = self._gesture, []
+        self._mid_drag_told = False
         self._resting = self._sample()
         if self.isMinimized() or not self.isVisible():
             return
         result = describe_gesture(samples, maximized=self.isMaximized())
         if result is not None:
             kind, detail = result
+            if kind == WINDOW_SHAKEN and self.touch.enabled:
+                self.touch.feel.shaken(max(count_reversals([s.x for s in samples]), count_reversals([s.y for s in samples])))
             self.user_window_event.emit(kind, (detail,))
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
@@ -257,9 +330,125 @@ class TerminalWindow(QWidget):
                 # 点她给的选项是在回答她，不算「点窗口」
                 if not self.display.is_choice_at(event.position().toPoint()):
                     self._count_click("文字区")
+                    self._touch_press("text", event)
             elif watched is self.input.viewport():
                 self._count_click("输入框")
+                self._touch_press("input", event)
+        elif kind == QEvent.Type.MouseMove and event.buttons() & Qt.MouseButton.LeftButton:
+            region = self._touch_region(watched)
+            if region is not None:
+                point = event.globalPosition().toPoint()
+                self.touch.client_move(region, point.x(), point.y())
+        elif kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            region = self._touch_region(watched)
+            if region is not None:
+                self.touch.client_release(region)
         return super().eventFilter(watched, event)
+
+    def _touch_region(self, watched: QObject) -> str | None:
+        if watched is self.display.viewport():
+            return "text"
+        if watched is self.input.viewport():
+            return "input"
+        return None
+
+    def _touch_press(self, region: str, event) -> None:
+        if event.type() != QEvent.Type.MouseButtonPress:
+            return
+        point = event.globalPosition().toPoint()
+        local = self.mapFromGlobal(point)
+        widget = self.display if region == "text" else self.input
+        box = widget.geometry()
+        fx = (local.x() - box.x()) / max(1, box.width())
+        fy = (local.y() - box.y()) / max(1, box.height())
+        place = place_in(fx, fy) if region == "text" else place_in(fx)
+        self.touch.client_press(region, point.x(), point.y(), self._fraction(local), place)
+
+    def _fraction(self, local) -> tuple[float, float]:
+        """内容区里的一个点 → 比例（发光画在哪）。在内容区外面的（标题栏、边框）贴到最近的边上。"""
+        return (min(1.0, max(0.0, local.x() / max(1, self.width()))),
+                min(1.0, max(0.0, local.y() / max(1, self.height()))))
+
+    def nativeEvent(self, event_type, message):  # noqa: N802 - Qt 命名
+        """Windows：标题栏、边框上按下左键（Qt 收不到那里的鼠标），只是看；拖着有分量时改窗口的落点。"""
+        if self.touch.enabled and event_type == b"windows_generic_MSG":
+            try:
+                if self._heavy.handle(message):
+                    return True, 1
+            except Exception:  # noqa: BLE001 - 出错就照系统的来
+                log.debug("拖着有分量没生效", exc_info=True)
+            try:
+                pressed = read_ncl_button_down(message)
+            except Exception:  # noqa: BLE001 - 读不了就当没按，不影响窗口
+                pressed = None
+            if pressed is not None:
+                # 消息里的坐标是物理像素，窗口的位置是缩放后的：用 Qt 的鼠标位置（同一套单位）
+                hit = pressed[0]
+                cursor = QCursor.pos()
+                frame = self.frameGeometry()
+                region = region_of_hit(hit, cursor.x(), frame.x(), frame.width())
+                if region is not None:
+                    self._glide.stop()
+                    self.touch.frame_press(region, self._fraction(self.mapFromGlobal(cursor)))
+        return super().nativeEvent(event_type, message)
+
+    # ---- 运动感知：设置、甩出去会滑、拖到一半 ----
+
+    def set_motion(self, section: MotionSection) -> None:
+        self.touch.set_settings(section)
+        self.glow.set_enabled(section.enabled and section.glow)
+        if not (section.enabled and section.heavy_drag):
+            self._heavy.stop()
+
+    def _drag_weight(self) -> float:
+        settings = self.touch.settings
+        return settings.drag_weight if settings.enabled and settings.heavy_drag else 0.0
+
+    def _maybe_tell_mid_drag(self) -> None:
+        settings = self.touch.settings
+        if self._mid_drag_told or not (settings.enabled and settings.wake_mid_drag) or len(self._gesture) < 2:
+            return
+        moved = abs(self._gesture[-1].x - self._gesture[0].x) + abs(self._gesture[-1].y - self._gesture[0].y)
+        sizes = {(s.width, s.height) for s in self._gesture}
+        seconds = self._gesture[-1].t - self._gesture[0].t
+        if len(sizes) == 1 and moved > 0 and seconds >= settings.mid_drag_seconds:
+            self._mid_drag_told = True
+            self.user_window_event.emit(
+                WINDOW_DRAGGING, (f"用户拖着你的窗口走了 {seconds:.0f} 秒，还没松手。",)
+            )
+
+    def _on_frame_released(self, region: str) -> None:
+        """标题栏上的手松开了：松手前拖得够快就顺着滑出去。"""
+        settings = self.touch.settings
+        if not (settings.enabled and settings.glide) or not region.startswith("title") or not self._gesture:
+            return
+        sizes = {(s.width, s.height) for s in self._gesture}
+        if len(sizes) > 1:
+            return  # 在缩放，不是在拖
+        velocity = release_velocity(self._gesture, time.monotonic())
+        screen = self.screen()
+        bounds = screen.availableGeometry() if screen is not None else None
+        frame = self.frameGeometry()
+        start = frame.topLeft()
+        end = glide_target(start, velocity, settings.glide_max_px, bounds, (frame.width(), frame.height()))
+        if end is None:
+            return
+        self._heavy.stop()
+        self._gliding = True
+        distance = abs(end.x() - start.x()) + abs(end.y() - start.y())
+        self.touch.feel.flung(min(1.0, distance / max(1, settings.glide_max_px)))
+        self.glow.kick()
+        self._glide.start(start, end)
+
+    def _glide_move(self, point) -> None:
+        # 不用 mark_programmatic_change：它会把之后 0.8 秒里的变化都当成程序的，紧接着再甩就记不到了。
+        # 滑行中的变化由 _gliding 挡掉，这里只留很短的余量给这一帧自己的移动事件
+        self._programmatic_until = max(self._programmatic_until, time.monotonic() + 0.03)
+        self.move(point)
+
+    def _glide_done(self) -> None:
+        self._gliding = False
+        self._resting = self._sample()
 
     def _count_click(self, place: str) -> None:
         if not self._click_timer.isActive():

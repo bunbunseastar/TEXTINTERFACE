@@ -154,10 +154,35 @@ def _check_memory(*, category: str, kind: str, content: str, importance: Any, co
 #: 在窗口里放东西的互动动作（聊天记录里要显示）
 _INTERACTIVE_ACTIONS = ("offer_choices", "draw_picture")
 _INTERACTIVE_SQL = ", ".join(f"'{name}'" for name in _INTERACTIVE_ACTIONS)
+#: 聊天记录里照着写出来的窗口动作，和记下来的实际结果（1.12.8）
+KEPT_RESULTS: dict[str, tuple[str, ...]] = {
+    "resize_window": ("width", "height", "clamped"),
+    "move_window": ("x", "y"),
+    "set_opacity": ("opacity",),
+    "wiggle": ("kind", "times"),
+    "pop_out": ("mode", "width", "height", "seconds"),
+    "pop_back": ("went_back",),
+    "pin_window": ("on", "changed"),
+    "minimize": ("changed",),
+    "restore": ("changed",),
+    "hide_window": ("changed",),
+    "show_window": ("changed",),
+    "shout": ("size",),
+}
+_SHOWN_ACTIONS = _INTERACTIVE_ACTIONS + tuple(KEPT_RESULTS) + ("set_font_size", "set_text_color")
+_SHOWN_SQL = ", ".join(f"'{name}'" for name in _SHOWN_ACTIONS)
 
 
 def _message_item(row: Mapping[str, Any]) -> dict[str, Any]:
     return {"kind": "message", "at": row["at"], "role": row["role"], "text": row["text"], "complete": bool(row["complete"])}
+
+
+def _params_of(row: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        params = json.loads(row["params"] or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return params if isinstance(params, dict) else {}
 
 
 def _interaction_item(row: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -249,9 +274,17 @@ class MemoryStore:
                 )
             actions = list(turn.decision.actions) if turn.decision is not None else []
             finished_at = self._clock()
+            # 她每段话当时的字号和颜色：从这一轮开始时的样子，按这一轮里改字号、改颜色的结果往下推（1.12.8）
+            style = getattr(turn, "style", None)
+            size, color = style if style else (None, None)
             for position, result in enumerate(turn.results):
                 request = actions[position] if position < len(actions) else {}
                 params = request.get("params", {}) if isinstance(request, dict) else {}
+                data = result.data if isinstance(result.data, dict) else {}
+                if result.ok and result.action == "set_font_size" and "size" in data:
+                    size = data["size"]
+                elif result.ok and result.action == "set_text_color" and "color" in data:
+                    color = data["color"]
                 text = params.get("text") if isinstance(params, dict) else None
                 if result.action in ("type_text", "append_text") and isinstance(text, str) and text:
                     # 只记角色真的开始输出了的文字；被拒绝、无效的没有出现在窗口里
@@ -262,6 +295,13 @@ class MemoryStore:
                         )
                     params = {key: value for key, value in params.items() if key != "text"}
                     params["characters"] = len(text)
+                    if size is not None:
+                        params["font_size"] = size
+                    if color is not None:
+                        params["color"] = color
+                elif result.action in KEPT_RESULTS and data:
+                    # 窗口动作实际生效的样子（例如被限制之后真正的大小），聊天记录里照着写
+                    params = {**params, "result": {key: data[key] for key in KEPT_RESULTS[result.action] if key in data}}
                 self.conn.execute(
                     "INSERT INTO action_history (at, event_id, action, params, status, code, message) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (finished_at, event_id, result.action, json.dumps(params, ensure_ascii=False), result.status, result.code, result.message),
@@ -365,13 +405,15 @@ class MemoryStore:
     def chat_on(self, day: str) -> list[dict[str, Any]]:
         """某一天（本地日期）窗口里出现过的东西，按出现的顺序：说的话，和她给的选项、画的图。
 
-        每一项有 kind：message（role、text、complete）、choices（options）、picture（rows、colors、label、clickable），都有 at。
-        同一轮里她先打字、再给选项、再打字……的顺序按动作的先后排（文字和动作记在两张表里，时间是同一个）。"""
+        每一项有 kind：message（role、text、complete；她的话还有 font_size、color，喊的那句 shout 为真）、
+        choices（options）、picture（rows、colors、label、clickable）、window（action、params：她动了窗口），都有 at。
+        同一轮里她先打字、再给选项、再打字……的顺序按动作的先后排（文字和动作记在两张表里，时间是同一个）。
+        1.12.8 之前的记录没有记字号和颜色：按那天她改字号、改颜色的先后推算，推不出来的为 None。"""
         messages = self.messages_on(day)
         actions = [
             dict(row) for row in self.conn.execute(
                 "SELECT * FROM action_history WHERE date(at, 'unixepoch', 'localtime') = ? "
-                f"AND action IN ({_INTERACTIVE_SQL}) AND status = 'ok' ORDER BY id",
+                f"AND action IN ({_SHOWN_SQL}) AND status = 'ok' ORDER BY id",
                 (day,),
             )
         ]
@@ -388,12 +430,17 @@ class MemoryStore:
             entry["at"] = min(entry["at"], row["at"])
             entry["actions"].append(row["id"])
         items: list[dict[str, Any]] = []
+        style: dict[str, Any] = {"font_size": None, "color": None}
         for key, entry in sorted(rounds.items(), key=lambda pair: (pair[1]["at"], str(pair[0]))):
-            items += self._round_items(key, entry["messages"], set(entry["actions"]))
+            items += self._round_items(key, entry["messages"], set(entry["actions"]), style)
         return items
 
-    def _round_items(self, event_id: Any, messages: list[dict[str, Any]], wanted: set[int]) -> list[dict[str, Any]]:
-        """一轮里的东西按顺序排好：用户的话在前，然后按她的动作顺序排她的话、选项、图。"""
+    def _round_items(
+        self, event_id: Any, messages: list[dict[str, Any]], wanted: set[int], style: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """一轮里的东西按顺序排好：用户的话在前，然后按她的动作顺序排她的话、选项、图、窗口动作。
+        style：她现在的字号和颜色（一天里一轮一轮往下推）。"""
+        style = style if style is not None else {"font_size": None, "color": None}
         items = [_message_item(row) for row in messages if row["role"] == "user"]
         said = [row for row in messages if row["role"] != "user"]
         if isinstance(event_id, int):
@@ -406,15 +453,33 @@ class MemoryStore:
                 tuple(wanted),
             ).fetchall() if wanted else []
         for row in history:
+            params = _params_of(row)
+            ok = row["status"] == "ok"
             if row["action"] in ("type_text", "append_text"):
                 # 和 record_turn 一样：成功的、被取消的才在窗口里出现过，各对应一条她的话
-                if (row["status"] == "ok" or str(row["code"]).startswith("cancelled")) and said:
-                    items.append(_message_item(said.pop(0)))
+                if params.get("font_size") is not None:
+                    style["font_size"] = params["font_size"]
+                if params.get("color"):
+                    style["color"] = params["color"]
+                if (ok or str(row["code"]).startswith("cancelled")) and said:
+                    items.append({**_message_item(said.pop(0)), **style})
+            elif not ok:
+                continue
+            elif row["action"] == "set_font_size":
+                style["font_size"] = (params.get("result") or {}).get("size") or params.get("size")
+            elif row["action"] == "set_text_color":
+                style["color"] = str(params.get("color") or "").lower() or None
+            elif row["action"] == "shout" and str(params.get("text") or "").strip():
+                size = (params.get("result") or {}).get("size") or params.get("size")
+                items.append({"kind": "message", "at": row["at"], "role": "character", "text": str(params["text"]),
+                              "complete": True, "font_size": size, "color": style["color"], "shout": True})
+            elif row["action"] in KEPT_RESULTS:
+                items.append({"kind": "window", "at": row["at"], "action": row["action"], "params": params})
             elif row["id"] in wanted:
                 item = _interaction_item(row)
                 if item is not None:
                     items.append(item)
-        items += [_message_item(row) for row in said]  # 对不上动作的（以前的记录）放在这一轮最后
+        items += [{**_message_item(row), **style} for row in said]  # 对不上动作的（以前的记录）放在这一轮最后
         return items
 
     def messages_on(self, day: str) -> list[dict[str, Any]]:
@@ -902,6 +967,17 @@ class MemoryStore:
             for row in self.conn.execute("SELECT * FROM pending_tasks WHERE status = 'open' ORDER BY id LIMIT ?", (limit,))
         ]
 
+    def finished_tasks(self, since: float, limit: int = 200) -> list[dict[str, Any]]:
+        """since 以来标成做完了、不做了的事项，最近的在前（「设置」→「记忆」里划掉显示）。"""
+        return [
+            dict(row)
+            for row in self.conn.execute(
+                "SELECT * FROM pending_tasks WHERE status IN ('done', 'dropped') AND updated_at >= ? "
+                "ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (since, limit),
+            )
+        ]
+
     def get_task(self, task_id: int) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM pending_tasks WHERE id = ?", (task_id,)).fetchone()
         return dict(row) if row else None
@@ -1157,6 +1233,72 @@ class MemoryStore:
         sql += " ORDER BY id DESC LIMIT ?"
         args.append(max(1, int(limit)))
         return [dict(row) for row in self.conn.execute(sql, args)]
+
+    # ---- 操控电脑（P17） ----
+
+    def log_computer(
+        self, kind: str, target: str, *, purpose: str = "", status: str, detail: str = "",
+        counted: bool = False, event_id: int | None = None,
+    ) -> int:
+        """记下一次看文件夹、读文件、锁屏、闹钟、打开网页（包括被拦下、没做成的）。返回记录编号。"""
+        if event_id is not None and not self.event_exists(event_id):
+            event_id = None
+        cursor = self.conn.execute(
+            "INSERT INTO computer_log (at, kind, target, purpose, status, detail, counted, event_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (self._clock(), kind, target[:2000], purpose[:500], status, detail[:1000], int(counted), event_id),
+        )
+        return int(cursor.lastrowid)
+
+    def computer_used_today(self, kind: str) -> int:
+        """今天（本地日期）算数的次数。"""
+        now = dt.datetime.fromtimestamp(self._clock())
+        start = dt.datetime(now.year, now.month, now.day).timestamp()
+        row = self.conn.execute(
+            "SELECT count(*) FROM computer_log WHERE kind = ? AND counted = 1 AND at >= ?", (kind, start)
+        ).fetchone()
+        return int(row[0])
+
+    def computer_log_entries(self, limit: int = 200) -> list[dict[str, Any]]:
+        """最近的记录，新的在前。给「设置」→「电脑」用。只读。"""
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM computer_log ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+        )]
+
+    def add_alarm(self, ring_at: float, note: str, *, task_id: int | None, event_id: int | None) -> int:
+        if event_id is not None and not self.event_exists(event_id):
+            event_id = None
+        cursor = self.conn.execute(
+            "INSERT INTO alarms (created_at, ring_at, note, task_id, event_id) VALUES (?, ?, ?, ?, ?)",
+            (self._clock(), float(ring_at), note, task_id, event_id),
+        )
+        return int(cursor.lastrowid)
+
+    def pending_alarms(self) -> list[dict[str, Any]]:
+        """还没响的闹钟，早的在前。"""
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM alarms WHERE status = 'pending' ORDER BY ring_at, id"
+        )]
+
+    def recent_alarms(self, limit: int = 50) -> list[dict[str, Any]]:
+        """最近的闹钟（各种状态），新设的在前。"""
+        return [dict(row) for row in self.conn.execute(
+            "SELECT * FROM alarms ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+        )]
+
+    def alarm(self, alarm_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM alarms WHERE id = ?", (alarm_id,)).fetchone()
+        return dict(row) if row else None
+
+    def end_alarm(self, alarm_id: int, status: str, by: str = "") -> bool:
+        """闹钟响了 / 错过了 / 取消了。只改还没响的。"""
+        if status not in ("rang", "missed", "cancelled"):
+            raise MemoryRejected(f"不认识的闹钟状态：{status}")
+        cursor = self.conn.execute(
+            "UPDATE alarms SET status = ?, done_at = ?, by = ? WHERE id = ? AND status = 'pending'",
+            (status, self._clock(), by, alarm_id),
+        )
+        return cursor.rowcount > 0
 
     # ---- 角色状态 ----
 

@@ -34,15 +34,25 @@ web_read = true         # 打开网页读（只读；不能去本机和局域网
 add_learning_goal = true   # 记下想了解的事
 start_learning = true      # 在后台学一件想了解的事（还要在「能力」页开放「学习」）
 drop_learning_goal = true  # 不学某件事了
-pop_out = true          # 弹到最前面挡住屏幕（放大到屏幕中间或铺满），过一会儿自己回去
+pop_out = true          # 弹到最前面挡住屏幕（放大到屏幕中间或铺满）；她说几秒就几秒，不说就一直挡着，等她自己回去
+pop_back = true         # 从弹出来的样子回到原来的位置和大小
 wiggle = true           # 窗口抖一下、跳一下
 shout = true            # 突然用很大的字喊一句
+pin_window = true       # 自己把窗口置顶或取消置顶（你在右键菜单或托盘里改的，她要隔一段时间才能改回去）
 want = true             # 向你要一样东西（记进「她想要的」清单，你放进工作区才算给了）
+list_files = true       # 看工作区（「设置」→「电脑」里指定的文件夹）里有什么文件
+read_file = true        # 读工作区里的一个文件（文字、图片、视频；内容先经过没有动作可用的摘录或看图，只当资料）
+set_alarm = true        # 设闹钟：到时间程序响铃、弹提示、叫醒她，记在她的事项里
+cancel_alarm = true     # 取消她设的闹钟
+open_url = true         # 用你的默认浏览器打开一个网页（网址检查和读网页一样；默认先问你）
+lock_screen = true      # 锁屏（Windows 的「锁定」）
 
 [limits]
 # 窗口内容区域的最大尺寸（像素）。实际还会受屏幕可用区域限制，窗口不会超出屏幕。
-max_window_width = 1600
-max_window_height = 1200
+# 7680×4320 是最大值，等于只受屏幕限制；想让她的窗口别太大就改小（例如 1600、1200）。
+# 她「弹出来挡屏幕」选铺满时不受这两项限制，铺满整块屏幕，几秒后回去。
+max_window_width = 7680
+max_window_height = 4320
 
 # 角色文字字号的范围（pt）
 min_font_size = 8
@@ -80,7 +90,17 @@ max_picture_size = 64
 # 她突然用很大的字喊一句（shout）时，字最大多少 pt（24–400）
 max_shout_font_size = 160
 
-# 她弹出来挡屏幕（pop_out）：每小时最多几次（0 = 不让她这样做；0–30），一次最多挡几秒（3–120）。
+# 她弹出来挡屏幕（pop_out）：每小时最多几次（0 = 不让她这样做；0–30）；她说了几秒的，最多挡几秒（3–120）。
 # 免打扰、暂停的时候不会弹出来。你拖动、缩放、最小化窗口时，她马上停下，窗口留在你放的地方。
 max_pop_outs_per_hour = 3
 max_pop_out_seconds = 30
+# 她不说几秒、一直挡着（等她自己用 pop_back 回去）时，最长多少分钟后程序替她放回去（1–240）
+max_pop_out_minutes = 30
+
+# 她自己改窗口置顶（pin_window）：每小时最多改几次（0 = 不让她改；0–30）。
+# 你在右键菜单或托盘里亲手改了置顶之后，她过多少秒可以改回去（和你倔一下；0–3600）。顺着你改不受限。
+# 她改的被你连着改回去 pin_times_before_wait 次（1–10）之后，pin_wait_after_user_minutes 分钟（0–1440）里不能再改回去。
+max_pins_per_hour = 6
+pin_retry_after_user_seconds = 60
+pin_times_before_wait = 3
+pin_wait_after_user_minutes = 30

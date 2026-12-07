@@ -11,7 +11,8 @@ import time
 import pytest
 
 from agent_rig import ScriptedProvider, act, decision, say
-from ati.actions.body_language import CODE_DO_NOT_DISTURB, CODE_POP_OUT_LIMIT
+from ati.actions import build_observation
+from ati.actions.body_language import CODE_DO_NOT_DISTURB, CODE_PIN_LIMIT, CODE_POP_OUT_LIMIT, CODE_USER_CHOSE_PIN
 from ati.core.capabilities import ALL_CAPABILITIES, NON_ACTION_CAPABILITIES
 from ati.core.events import WISH_ANSWERED
 from ati.core.prompts import TENDENCIES, builtin_text
@@ -84,6 +85,55 @@ def test_pop_out_respects_the_limits(make_app, tmp_path, wait_until):
     assert refused.status == "denied" and "不让你弹出来" in refused.message
 
 
+def test_without_seconds_she_stays_out_until_she_goes_back(make_app, tmp_path, wait_until):
+    """1.12.7，用户：「她那一阵子完了之后会记得调回去，比如下一次对话，不是马上必须回去。」"""
+    app = make_app(settings_for(tmp_path))
+    app.body.window.show()
+    wait_until(lambda: False, 100)
+    before = geometry(app)
+    [out] = run(app, wait_until, act("pop_out", mode="center"))
+    assert out.ok and out.data["seconds"] is None and out.data["longest_minutes"] == 30
+    wait_until(lambda: False, 1500)
+    assert app.pop_out_stage.is_out and geometry(app) != before  # 没有马上回去
+    note = app.pop_out_stage.describe_for_model()
+    assert "你现在弹出来挡着屏幕" in note and "pop_back" in note and f"{before[2]}×{before[3]}" in note
+    # 每次做决定时告诉她
+    turn = app.conversation.begin("user_message", ("[测试] 还挡着呢",))
+    request = app.context_builder.build(turn, [], build_observation(app.body, app.permissions))
+    assert "你的窗口" in request.messages[-1].content and "你现在弹出来挡着屏幕" in request.messages[-1].content
+    [back] = run(app, wait_until, act("pop_back"))
+    assert back.ok and back.data["went_back"] is True and back.data["out_seconds"] >= 1
+    assert wait_until(lambda: geometry(app) == before) and not app.pop_out_stage.is_out
+    assert app.pop_out_stage.describe_for_model() == ""
+    [again] = run(app, wait_until, act("pop_back"))
+    assert again.ok and again.data["went_back"] is False
+
+
+def test_without_pop_back_a_pop_out_is_short(make_app, tmp_path, wait_until):
+    actions = {**ALL_ACTIONS, "pop_back": False}
+    settings = make_settings(tmp_path, permissions=PermissionsConfig(actions=actions))
+    settings = dataclasses.replace(
+        settings, app=settings.app.model_copy(update={"capabilities": CapabilitiesSection(initial_level="L5")})
+    )
+    app = make_app(settings)
+    [out] = run(app, wait_until, act("pop_out"))
+    assert out.ok and out.data["seconds"] == 10  # 回不去的话不能一直挡着
+
+
+def test_full_pop_out_fills_the_whole_screen(make_app, tmp_path, wait_until):
+    """1.12.4：铺满就是整块可用区域，不受 max_window_width 限制，也不留离屏幕边的几像素（以前宽屏右边空一条）。"""
+    app = make_app(settings_for(tmp_path, max_window_width=300, max_window_height=200))
+    app.body.window.show()
+    wait_until(lambda: False, 100)
+    area = app.body.window_controller.work_area()
+    [result] = run(app, wait_until, act("pop_out", mode="full", seconds=1))
+    assert result.ok, result.message
+    state = app.body.window_controller.state()
+    assert (state.x, state.y) == (area.x, area.y)
+    assert (state.frame_width, state.frame_height) == (area.width, area.height)
+    assert state.width > 300 and state.height > 200
+
+
 def test_the_user_takes_over_while_she_is_out(make_app, tmp_path, wait_until):
     app = make_app(settings_for(tmp_path))
     [result] = run(app, wait_until, act("pop_out", seconds=1))
@@ -139,6 +189,133 @@ def test_shout_is_big_and_then_the_font_comes_back(make_app, tmp_path, wait_unti
     assert "[测试] 喂！" in app.body.window.display.toPlainText()
 
 
+# ---- 自己置顶（1.12.3）----
+
+
+def pinned(app):
+    return app.body.window_controller.state().always_on_top
+
+
+def test_she_can_pin_and_unpin_her_window(make_app, tmp_path, wait_until):
+    app = make_app(settings_for(tmp_path))
+    app.body.window.show()
+    assert not pinned(app)
+    up, again, down = run(app, wait_until, act("pin_window", on=True), act("pin_window", on=True),
+                          act("pin_window", on=False))
+    assert up.ok and up.data == {"on": True, "changed": True, "used_this_hour": 1, "per_hour": 6}
+    assert again.ok and again.data["changed"] is False and again.data["used_this_hour"] == 1  # 本来就是这样，不计次数
+    assert down.ok and down.data["on"] is False and down.data["used_this_hour"] == 2
+    assert not pinned(app) and app.body.window.isVisible()
+    assert app.body.window_controller.last_user_pin() is None  # 她改的不算用户的
+
+
+def test_the_user_decides_and_she_waits_a_moment(make_app, tmp_path, wait_until):
+    app = make_app(settings_for(tmp_path))
+    window = app.body.window
+    window.show()
+    events = []
+    app.events.published.connect(events.append)
+    window.user_set_always_on_top(True)
+    window.user_set_always_on_top(False)  # 用户亲手取消置顶（不是她设的）
+    assert [event.type for event in events] == ["window_pinned", "window_pinned"]
+    assert events[-1].details == ("用户取消了窗口置顶。",)
+
+    [refused] = run(app, wait_until, act("pin_window", on=True))
+    assert refused.status == "denied" and refused.code == CODE_USER_CHOSE_PIN
+    assert "刚亲手取消了置顶" in refused.message and "再过 60 秒" in refused.message
+    assert not pinned(app)
+    [along] = run(app, wait_until, act("pin_window", on=False))  # 顺着用户的意思不受限
+    assert along.ok and along.data["changed"] is False
+
+    window.user_pin_choice = (False, time.monotonic() - 61)  # 过了一分钟：可以和用户倔一下
+    [later] = run(app, wait_until, act("pin_window", on=True))
+    assert later.ok and pinned(app)
+
+
+def test_three_times_in_a_row_and_she_has_to_wait(make_app, tmp_path, wait_until):
+    """用户 2026-12-07：被关了也可以短时间再弹出来，连续被关三次之后才 30 分钟不能再主动置顶；被关会有情绪波动。"""
+    app = make_app(settings_for(tmp_path, pin_retry_after_user_seconds=0, max_pins_per_hour=10))
+    window = app.body.window
+    window.show()
+    events = []
+    app.events.published.connect(events.append)
+    assert app.emotion is not None
+    angry = [app.emotion.current().dim("angry")]
+    for round_ in range(1, 4):
+        [pin] = run(app, wait_until, act("pin_window", on=True))
+        assert pin.ok, pin.message
+        window.user_set_always_on_top(False)  # 用户又把她设的置顶关了
+        assert events[-1].details[0].startswith("用户取消了你设的置顶。")
+        if round_ > 1:
+            assert f"连着第 {round_} 次" in events[-1].details[0]
+        if app.emotion is not None:
+            angry.append(app.emotion.current().dim("angry"))
+    assert app.emotion is None or angry[1] > angry[0] and angry[3] - angry[2] > angry[1] - angry[0]
+
+    [refused] = run(app, wait_until, act("pin_window", on=True))
+    assert refused.status == "denied" and "连着改回去 3 次" in refused.message and "再过 30 分钟" in refused.message
+    window.user_pin_choice = (False, time.monotonic() - 31 * 60)
+    window.pin_reversals[:] = [t - 31 * 60 for t in window.pin_reversals]
+    [later] = run(app, wait_until, act("pin_window", on=True))
+    assert later.ok
+
+    window.user_set_always_on_top(False)
+    window.user_set_always_on_top(True)  # 用户自己设上的（不是改回她的）：连着的次数清零
+    assert window.pin_reversals == []
+
+
+def test_no_wait_when_the_user_says_so(make_app, tmp_path, wait_until):
+    app = make_app(settings_for(tmp_path, pin_retry_after_user_seconds=0, pin_wait_after_user_minutes=0))
+    app.body.window.show()
+    app.body.window.user_set_always_on_top(False)
+    [result] = run(app, wait_until, act("pin_window", on=True))
+    assert result.ok and pinned(app)
+
+
+def test_streak_counts_only_close_reversals():
+    from ati.actions.body_language import streak_of
+
+    assert streak_of([], 100.0, 60) == 0
+    assert streak_of([10.0, 50.0, 90.0], 100.0, 60) == 3
+    assert streak_of([10.0, 80.0, 90.0], 100.0, 60) == 2  # 10 到 80 隔得太久
+    assert streak_of([10.0, 20.0], 200.0, 60) == 0  # 最近一次也是很久以前
+
+
+def test_pin_limits(make_app, tmp_path, wait_until):
+    app = make_app(settings_for(tmp_path, max_pins_per_hour=2))
+    app.body.window.show()
+    first, second, third = run(app, wait_until, act("pin_window", on=True), act("pin_window", on=False),
+                               act("pin_window", on=True))
+    assert first.ok and second.ok
+    assert third.status == "denied" and third.code == CODE_PIN_LIMIT and "每小时最多 2 次" in third.message
+
+    never = make_app(settings_for(tmp_path / "never", max_pins_per_hour=0))
+    [refused] = run(never, wait_until, act("pin_window", on=True))
+    assert refused.status == "denied" and "不让你自己改置顶" in refused.message
+
+
+def test_pin_counter_forgets_after_an_hour():
+    from ati.actions.body_language import PinCounter
+
+    now = [1000.0]
+    counter = PinCounter(clock=lambda: now[0])
+    counter.count()
+    counter.count()
+    assert counter.used_this_hour() == 2
+    now[0] += 3600
+    assert counter.used_this_hour() == 0
+
+
+def test_she_hears_the_pin_note_and_rules():
+    from ati.core.capability_notes import limits_of as action_note
+    from ati.settings.manager import LimitsSection
+
+    assert "每小时最多改 6 次" in action_note("pin_window", LimitsSection())
+    note = action_note("pin_window", LimitsSection())
+    assert "过 60 秒你可以改回去" in note and "连着改回去 3 次之后，30 分钟里不能再改回去" in note
+    assert "不让你自己改置顶" in action_note("pin_window", LimitsSection(max_pins_per_hour=0))
+
+
 # ---- 她想要的东西 ----
 
 
@@ -171,8 +348,10 @@ def test_want_makes_a_folder_and_a_file_means_given(store, tmp_path, qapp):
     assert wishes.scan() == []  # 同一个文件只告诉一次
 
     (wishes.received_dir / "note.pdf").write_bytes(b"x" * 10)
+    wishes._can_read = lambda: True  # noqa: SLF001 - P17：开放了 read_file
     wishes.scan()
     [loose] = wishes.scan()
+    assert any("read_file" in line for line in loose.details) and not any("打不开文件" in line for line in loose.details)
     assert "工作区「收到的」文件夹里多了：note.pdf（PDF，10 字节）" in loose.details[0]
 
 
@@ -202,6 +381,16 @@ def test_files_put_in_while_closed_are_found(store, tmp_path, qapp):
     again.scan()
     again.scan()
     assert published and "song.mp3（音频，5 字节）" in published[0].details[0]
+
+
+def test_nothing_is_looked_at_after_close(store, tmp_path, qapp):
+    """1.13.0 验收时发现：退出时删临时文件夹会让文件夹监视再触发一次，那时记忆库已经关了。"""
+    wishes = WishService(store, tmp_path / "workspace", publish=lambda event: None, watch=True)
+    wishes.close()
+    wishes._soon()
+    assert not wishes._settle_timer.isActive()
+    store.db.close()
+    assert wishes.scan() == []
 
 
 def test_folder_names_are_safe():
@@ -265,16 +454,24 @@ def test_tendency_sections_follow_her_state():
     builtin = tendencies.parse(builtin_text(TENDENCIES))
     assert set(builtin) == set(tendencies.CONDITIONS)  # 内置的每一段都认得出
     assert [name for name, _ in tendencies.select(happy, builtin)] == ["平时", "开心", "好奇"]
+    assert [name for name, _ in tendencies.select(calm, builtin, "委屈")] == ["平时", "难过"]
+    assert set(tendencies.WORD_SECTIONS) <= set(em.FEELINGS) and set(tendencies.WORD_SECTIONS.values()) <= set(builtin)
 
 
 def test_she_sees_the_tendencies_with_her_state(store, qapp):
-    clock = lambda: dt.datetime(2026, 12, 7, 14).timestamp()  # noqa: E731
-    service = EmotionService(store, clock=clock, tick=False)
+    now = [dt.datetime(2026, 12, 7, 14).timestamp()]
+    service = EmotionService(store, clock=lambda: now[0], tick=False)
     service.tendencies = {"平时": "[测试] 平时的", "无聊": "[测试] 无聊的", "开心": "[测试] 开心的"}
     text = service.describe_for_model()
     assert "【平时】[测试] 平时的" in text and "无聊的" not in text and "只是倾向" in text
     service._state = dataclasses.replace(service.current(), boredom=70.0)  # noqa: SLF001
     assert "【无聊】[测试] 无聊的" in service.describe_for_model()
+    # 她自己说了开心：数还没到「开心」的门槛，也附上那一段；过了半小时就不算了
+    service.on_feeling("开心", 2, "[测试] 好消息")
+    assert service.current().dim("happy") < 50 and service.current().mood < 25
+    assert "【开心】[测试] 开心的" in service.describe_for_model()
+    now[0] += tendencies.SAID_SECONDS + 60
+    assert "【开心】" not in service.describe_for_model()
 
 
 def test_user_can_override_the_tendencies(make_app, tmp_path):

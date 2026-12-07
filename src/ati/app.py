@@ -29,7 +29,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from ati import __version__
 from ati.actions import ActionExecutor, PermissionManager, build_default_registry
-from ati.actions.body_language import PopOutStage, register_body_language_actions
+from ati.actions.body_language import PopOutStage, register_body_language_actions, streak_of
 from ati.actions.interaction import register_interaction_actions
 from ati.body.terminal import TerminalBody, TrayController, make_app_icon
 from ati.core.agent import (  # noqa: F401 - 程序提示统一从这里导出
@@ -49,6 +49,7 @@ from ati.core.prompts import (
     DIARY,
     MEMORY_EXTRACTION,
     REFLECTION as REFLECTION_PROMPT,
+    PLAIN_TALK,
     SYSTEM,
     TENDENCIES,
     Naming,
@@ -56,7 +57,13 @@ from ati.core.prompts import (
 )
 from ati.emotion.tendencies import parse as parse_tendencies
 from ati.wishes.actions import WANT, register_wish_actions
+from ati.computer.actions import COMPUTER_FOLLOW_UP_ACTIONS, register_computer_actions
+from ati.computer.alarms import AlarmClock, when_text
+from ati.computer.service import ComputerService
 from ati.wishes.service import WishService
+from ati.core.history_summary import HistoryFolder
+from ati.core.plain_talk import PlainTalkGuard, is_domestic, model_key
+from ati.net_trust import use_system_certificates
 from ati.core.context import CARRIER_FACTS, CARRIER_FACTS_WITH_MEMORY, ContextBuilder, describe_open_interaction
 from ati.core.lore import Lore, parse_lore, render_recalled
 from ati.core.recall import Recollection
@@ -73,7 +80,10 @@ from ati.core.events import (
     CAPABILITY_UNLOCKED,
     EVENT_DESCRIPTIONS,
     WINDOW_CLICKED,
+    WINDOW_DRAGGING,
+    WINDOW_PRESSED,
     WINDOW_RESTORED,
+    WINDOW_PINNED,
     WINDOW_SHAKEN,
     Event,
     EventBus,
@@ -110,7 +120,7 @@ from ati.settings.manager import PERMISSIONS_CONFIG, ConfigError, LoggingSection
 from ati.settings.permissions_file import allow_actions, missing_actions
 from ati.settings.model_choices import ModelChoiceStore, apply_choices
 from ati.settings.autonomy_store import AutonomyStore
-from ati.settings.web_store import LearningStore, WebStore
+from ati.settings.web_store import AgentStore, ComputerStore, LearningStore, MotionStore, PlainTalkStore, WebStore
 from ati.learning.actions import register_learning_actions
 from ati.learning.book import LearningBook
 from ati.learning.worker import LearningWorker, learning_sections
@@ -262,11 +272,16 @@ class AtiApplication(QObject):
 
         icon = make_app_icon()
         self.body = TerminalBody(settings.app, icon)
+        # 运动感知（P18）：「设置」→「运动感知」里保存的叠加在 app.toml 的 [motion] 上
+        self.motion_store = MotionStore(settings.data_dir)
+        self.motion_settings = self.motion_store.apply(settings.app.motion)
+        self.body.window.set_motion(self.motion_settings)
 
         self.tray: TrayController | None = None
         if use_tray and TrayController.is_available():
             self.tray = TrayController(self.body, settings.app.app.name, icon, self)
             self.tray.quit_requested.connect(self.quit)
+            self.tray.restart_requested.connect(self.restart)
         elif use_tray:
             log.warning("系统托盘不可用：关闭窗口将直接退出程序")
 
@@ -295,12 +310,23 @@ class AtiApplication(QObject):
         self.web: WebService | None = None
         self.web_store: WebStore | None = None
         self.web_settings = settings.app.web
+        #: 操控电脑（P17）：工作区的文件、闹钟、打开网页、锁屏。记录和闹钟在记忆库里，所以要开着长期记忆
+        self.computer: ComputerService | None = None
+        self.alarms: AlarmClock | None = None
+        self.computer_store: ComputerStore | None = None
+        self.computer_settings = settings.app.computer
+        #: 用户在托盘菜单里点了「重启」：退出之后再启动一个新的
+        self.restart_requested = False
+        self.computer_page = None
+        self._ffmpeg_asked = False
+        self._alarm_boxes: list = []
         #: 自主学习（P13）：要能上网才有
         self.learning: LearningWorker | None = None
         self.learning_book: LearningBook | None = None
         #: 情绪（P15）：心情、精力、无聊，记在记忆库里，所以要开着长期记忆
         self.emotion: EmotionService | None = None
         self.emotion_page = None
+        self.motion_page = None
         #: 她想要的东西（P16）：清单记在记忆库里，所以要开着长期记忆
         self.wishes: WishService | None = None
         self.wishes_page = None
@@ -376,6 +402,8 @@ class AtiApplication(QObject):
                 # 每个人设一个工作区（记忆库也是每个人设一份，收到过哪些文件记在记忆库里）
                 self.memory_store, settings.root / WORKSPACE_DIR / self.character_id,
                 publish=lambda event: self.events.publish(event), parent=self,
+                # P17：开放了读文件、工作区还是默认的这个时，告诉她可以打开看
+                can_read=lambda: self.permissions.is_enabled("read_file") and not self.computer_settings.workspace.strip(),
             )
             register_wish_actions(
                 self.registry, self.wishes,
@@ -383,6 +411,32 @@ class AtiApplication(QObject):
                     memory_service.event_for(self.agent.current_turn)
                     if self.agent.current_turn is not None else None
                 ),
+            )
+            # 操控电脑（P17）：默认的工作区就是 P16 那个（她收到的东西也在里面）
+            self.computer_store = ComputerStore(settings.data_dir)
+            self.computer_settings = self.computer_store.apply(settings.app.computer)
+            current_event = lambda: (  # noqa: E731
+                memory_service.event_for(self.agent.current_turn) if self.agent.current_turn is not None else None
+            )
+            self.computer = ComputerService(
+                self.memory_store,
+                lambda: self.computer_settings,
+                default_workspace=settings.root / WORKSPACE_DIR / self.character_id,
+                data_root=settings.data_dir,
+                web_settings=lambda: self.web_settings,
+                digest_provider=self._web_digest_provider,
+                vision_provider=self._vision_provider,
+                current_event=current_event,
+                confirm=self._ask_user,
+                ask_ffmpeg=self._ask_ffmpeg,
+                parent=self,
+            )
+            self.alarms = AlarmClock(
+                self.memory_store, self.computer, publish=lambda event: self.events.publish(event), parent=self
+            )
+            self.alarms.rang.connect(self._on_alarm_rang)
+            register_computer_actions(
+                self.registry, self.computer, self.alarms, current_event=current_event, clock=time.time
             )
             register_learning_actions(
                 self.registry, self.learning_book, self.learning,
@@ -437,9 +491,12 @@ class AtiApplication(QObject):
             base_settings=self._base_autonomy,
             # 查询类动作的结果要在下一次事件里才看到：自主醒来时用了它们，很快再叫醒她一次
             follow_up_actions=(FOLLOW_UP_ACTIONS if self.memory is not None else frozenset())
-            | frozenset(ENVIRONMENT_ACTION_NAMES),
+            | frozenset(ENVIRONMENT_ACTION_NAMES)
+            | (COMPUTER_FOLLOW_UP_ACTIONS if self.computer is not None else frozenset()),
             # 上网要好几步（搜索 → 读网页 → 再读一个）：结果醒来之后接着用，还可以再这样醒来几次（有上限）
-            chain_actions=WEB_FOLLOW_UP_ACTIONS if self.web is not None else frozenset(),
+            # 读文件也一样：长文件一段一段接着读
+            chain_actions=(WEB_FOLLOW_UP_ACTIONS if self.web is not None else frozenset())
+            | (COMPUTER_FOLLOW_UP_ACTIONS if self.computer is not None else frozenset()),
             can_schedule=lambda: self.capabilities.is_granted(SCHEDULE_WAKE),
             parent=self,
         )
@@ -466,17 +523,31 @@ class AtiApplication(QObject):
             semantic=self.semantic,
             weights=lambda: self.memory_settings.recall_weights(),
             wait_seconds=lambda: self.memory_settings.semantic_wait_seconds,
-            extra=self._learning_context if self.learning is not None else None,
+            extra=self._extra_context if self.learning is not None else None,
         )
         if self.semantic is not None:
             self.semantic.set_lore(self.recollection.lore.entries)
+        # 对话长度（1.12.5）：「设置」→「对话长度」里保存的叠加在 app.toml 的 [agent] 上；老对话压成滚动摘要
+        self.agent_store = AgentStore(settings.data_dir)
+        self.agent_settings = self.agent_store.apply(settings.app.agent)
+        # 去 AI 腔（1.13.0）：按对话现在用的模型开关；「说话的样子」开着时加进系统提示词
+        self.plain_talk_store = PlainTalkStore(settings.data_dir)
+        self.plain_talk_settings = self.plain_talk_store.apply(settings.app.plain_talk)
+        self.plain_talk_text = self._read_plain_talk_prompt()
+        self.history = HistoryFolder(
+            lambda: self.agent_settings,
+            provider_for=(lambda: self._consolidation_provider(EXTRACTION)) if self.memory is not None else None,
+            store=self.memory_store,
+            user_name=self.naming.user_name,
+            parent=self,
+        )
         self.context_builder = ContextBuilder(
             system_prompt=system_prompt,
             decision_prompt=decision_prompt,
             character=self.character,
             registry=self.registry,
             permissions=self.permissions,
-            config=settings.app.agent,
+            config=self.agent_settings,
             include_identity=self.legacy_prompts,
             autonomy_status=self.scheduler.describe_for_model,
             prefer_window_expression=lambda: self.scheduler.settings.prefer_window_expression,
@@ -492,6 +563,10 @@ class AtiApplication(QObject):
             ),
             emotion_status=self.emotion.describe_for_model if self.emotion is not None else None,
             wishes_status=self.wishes.describe_for_model if self.wishes is not None else None,
+            history_window=self.history.window,
+            body_status=self.pop_out_stage.describe_for_model,
+            feel_status=self.body.describe_feel,
+            extra_system=lambda: self.plain_talk_text if self.plain_talk_on() else "",
         )
         self.agent = Agent(
             self.body,
@@ -499,15 +574,17 @@ class AtiApplication(QObject):
             self.runner,
             self.context_builder,
             self.conversation,
-            settings.app.agent,
+            self.agent_settings,
             autonomy_gate=self.scheduler.blocked_reason,
             observations=self.scheduler.take_pending,
             prepare=self.recollection.prepare if self.semantic is not None else None,
+            plain_talk=PlainTalkGuard(lambda: self.plain_talk_settings, self.plain_talk_on),
             parent=self,
         )
         self.agent.notice.connect(self.body.show_notice)
         self.agent.request_sent.connect(self.scheduler.record_call)
         self.agent.turn_finished.connect(self.activity.record)
+        self.agent.turn_finished.connect(lambda _turn: self.history.after_turn(self.conversation.finished_turns()))
         self.agent.turn_finished.connect(self.stats.record_turn)
         self.agent.turn_finished.connect(self.scheduler.on_turn_finished)
         if self.memory is not None:
@@ -714,6 +791,168 @@ class AtiApplication(QObject):
             return None
         return None if provider.type_name == "mock" else provider
 
+    def _extra_context(self) -> list[tuple[str, str]]:
+        return self._learning_context() + self._computer_context()
+
+    def _computer_context(self) -> list[tuple[str, str]]:
+        """开放了操控电脑的能力时，附上工作区和还没响的闹钟（P17）。"""
+        if self.computer is None or self.alarms is None:
+            return []
+        lines: list[str] = []
+        if self.permissions.is_enabled("list_files") or self.permissions.is_enabled("read_file"):
+            lines.append("用户给了你一个文件夹（工作区），可以用 list_files 看里面有什么、用 read_file 读。"
+                         "她收到的东西在里面的「收到的」文件夹里。" if not self.computer_settings.workspace.strip() else
+                         "用户给了你一个文件夹（工作区），可以用 list_files 看里面有什么、用 read_file 读。")
+            lines.append(self.computer.usage_text())
+        if self.permissions.is_enabled("set_alarm") or self.permissions.is_enabled("cancel_alarm"):
+            try:
+                pending = self.alarms.describe_for_model()
+            except sqlite3.Error:
+                pending = []
+            if pending:
+                lines.append("还没响的闹钟：" + "；".join(f"#{a['id']} {a['when']} {a['note']}" for a in pending))
+            else:
+                lines.append("现在没有设着的闹钟。")
+        return [("你的电脑", "\n".join(lines))] if lines else []
+
+    def _vision_provider(self):
+        """「看图」用的模型后端：只用模型配置里给「看图」选的（对话的模型不一定能看图）。没选时返回 None。"""
+        models = self.settings.models
+        chosen = models.role_provider("vision")
+        if chosen is None:
+            return None
+        provider = create_provider(models, chosen, secrets=self.secrets, role="vision")
+        return None if provider.type_name == "mock" else provider
+
+    def _ask_user(self, title: str, text: str, done) -> None:
+        """在她的窗口旁边问用户（不挡住窗口）。两分钟没有回答算不同意。"""
+        box = QMessageBox(
+            QMessageBox.Icon.Question, title, text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, self.body.window,
+        )
+        box.button(QMessageBox.StandardButton.Yes).setText("同意")
+        box.button(QMessageBox.StandardButton.No).setText("不同意")
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        answered = [False]
+
+        def answer(allowed: bool) -> None:
+            if answered[0]:
+                return
+            answered[0] = True
+            done(allowed)
+
+        box.finished.connect(lambda result: answer(result == QMessageBox.StandardButton.Yes))
+        QTimer.singleShot(120_000, lambda: (answer(False), box.close()) if not answered[0] else None)
+        box.show()
+        self.computer_confirm_box = box
+
+    def _ask_ffmpeg(self) -> None:
+        """她第一次想看视频、电脑上没有 ffmpeg：问用户要不要下载（这一次运行只问一次）。"""
+        if self._ffmpeg_asked or self.computer is None:
+            return
+        self._ffmpeg_asked = True
+        from ati.dev.computer_page import ask_and_download_ffmpeg
+
+        ask_and_download_ffmpeg(self.body.window, self.computer)
+
+    @Slot(object)
+    def _on_alarm_rang(self, alarm: dict) -> None:
+        """闹钟响了：放声音、弹提示（程序做的，不是她说话）。叫醒她是 AlarmClock 发的事件。"""
+        if self.computer_settings.alarm_sound:
+            from ati.dev.computer_page import ring
+
+            ring()
+        text = f"{when_text(alarm['ring_at'])}　{alarm['note']}\n\n（{self.naming.name}定的闹钟 #{alarm['id']}）"
+        if self.tray is not None:
+            self.tray.tray.showMessage("闹钟", text)
+        box = QMessageBox(QMessageBox.Icon.Information, "闹钟", text, QMessageBox.StandardButton.Ok, None)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.destroyed.connect(lambda *_: self._alarm_boxes.remove(box) if box in self._alarm_boxes else None)
+        self._alarm_boxes.append(box)
+        box.show()
+
+    def save_computer_settings(self, section) -> str | None:
+        """「设置」→「电脑」里点了保存：写进 data/computer.json，立刻生效。返回出错的原因（成功时为 None）。"""
+        if self.computer_store is None:
+            return "长期记忆没有打开，操控电脑用不了"
+        if section.workspace.strip() and not Path(section.workspace.strip()).is_dir():
+            return f"文件夹不存在：{section.workspace.strip()}"
+        try:
+            self.computer_store.save(section, self.settings.app.computer)
+        except OSError as exc:
+            log.error("保存电脑设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.computer_settings = section
+        log.info("电脑设置已保存（工作区：%s）", section.workspace or "默认")
+        return None
+
+    # ---- 去 AI 腔（1.13.0） ----
+
+    def chat_model(self) -> tuple[str, str]:
+        """对话现在用的 (服务, 模型)。"""
+        provider = self.runner.provider
+        return self.provider_name, getattr(provider, "model", "") or ""
+
+    def plain_talk_on(self, provider: str | None = None, model: str | None = None) -> bool:
+        """这个模型（不给就是对话现在用的）开没开「去 AI 腔」。没设过的：国产模型开，其他关。"""
+        if provider is None:
+            provider, model = self.chat_model()
+        model = model or ""
+        if provider == "mock":
+            return False
+        saved = self.plain_talk_settings.models.get(model_key(provider, model))
+        return is_domestic(provider, model) if saved is None else saved
+
+    def save_plain_talk(self, section) -> str | None:
+        """「模型配置」页里改了「去 AI 腔」：写进 data/plain_talk.json，下一次请求开始生效。"""
+        try:
+            self.plain_talk_store.save(section, self.settings.app.plain_talk)
+        except OSError as exc:
+            log.error("保存去 AI 腔设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.plain_talk_settings = section
+        provider, model = self.chat_model()
+        log.info("去 AI 腔设置已保存：%s 现在%s", model_key(provider, model), "开着" if self.plain_talk_on() else "关着")
+        return None
+
+    def _read_plain_talk_prompt(self) -> str:
+        try:
+            return prompt_files.load(self.settings.prompts_dir, PLAIN_TALK, self.naming)
+        except PromptError as exc:
+            log.error("「说话的样子」提示词读不了，去 AI 腔这次只用程序检查：%s", exc)
+            return ""
+
+    def save_motion_settings(self, section) -> str | None:
+        """「设置」→「运动感知」里点了保存：写进 data/motion.json，立刻生效。返回出错的原因。"""
+        try:
+            self.motion_store.save(section, self.settings.app.motion)
+        except OSError as exc:
+            log.error("保存运动感知设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.motion_settings = section
+        self.body.window.set_motion(section)
+        log.info("运动感知设置已保存：%s", "开着" if section.enabled else "关着")
+        return None
+
+    def save_agent_settings(self, section) -> str | None:
+        """「设置」→「对话长度」里点了保存：写进 data/agent.json，下一次请求开始生效。返回出错的原因。"""
+        try:
+            self.agent_store.save(section, self.settings.app.agent)
+        except OSError as exc:
+            log.error("保存对话长度设置失败：%s", exc)
+            return f"没有保存成功：{exc}"
+        self.agent_settings = section
+        self.context_builder.set_config(section)
+        log.info(
+            "对话长度设置已保存：原文最多 %d 轮、%d 字，摘要%s（最多 %d 字）",
+            section.max_history_turns, section.max_history_chars,
+            "开" if section.summarize_history else "关", section.max_summary_chars,
+        )
+        return None
+
     def _learning_context(self) -> list[tuple[str, str]]:
         """每次做决定时附上「想了解的事」：开放了学习的能力才附上。"""
         if self.learning is None or self.learning_book is None:
@@ -828,6 +1067,12 @@ class AtiApplication(QObject):
         return parse_tendencies(text)
 
     def _close_memory(self) -> None:
+        if getattr(self, "history", None) is not None:
+            self.history.close()
+        if self.alarms is not None:
+            self.alarms.close()
+        if self.computer is not None:
+            self.computer.close()
         if self.wishes is not None:
             self.wishes.close()
         if self.emotion is not None:
@@ -905,8 +1150,15 @@ class AtiApplication(QObject):
     @Slot(str, object)
     def _on_user_window_event(self, kind: str, details: object) -> None:
         log.info("用户操作了窗口：%s %s", kind, " ".join(details or ()))
-        if self.emotion is not None and kind in (WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_RESTORED):
+        if self.emotion is not None and kind in (WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_PRESSED, WINDOW_DRAGGING, WINDOW_RESTORED):
             self.emotion.on_user_window(EVENT_DESCRIPTIONS.get(kind, kind).rstrip("。"))
+        if self.emotion is not None and kind == WINDOW_PINNED:
+            # 她改的置顶被用户改回去了（1.12.6）：连着几次就算几次
+            controller = self.body.window_controller
+            choice, reversals = controller.last_user_pin(), controller.pin_reversals()
+            if choice is not None and reversals and reversals[-1] == choice[1]:
+                window = self.permissions.limits.pin_wait_after_user_minutes * 60 or 30 * 60
+                self.emotion.on_pin_undone(streak_of(reversals, choice[1], window))
         self.events.publish(Event(kind, tuple(details or ())))
 
     def capability_available(self, name: str) -> bool:
@@ -1112,6 +1364,14 @@ class AtiApplication(QObject):
             describe_backend=self.describe_backend,
             problem=lambda: self.startup_problem,
         )
+        from ati.dev.plain_talk_box import PlainTalkBox
+
+        self.plain_talk_box = PlainTalkBox(
+            settings=lambda: self.plain_talk_settings, chat_model=self.chat_model,
+            is_on=lambda provider, model: self.plain_talk_on(provider, model), save=self.save_plain_talk,
+        )
+        self.model_page.add_section(self.plain_talk_box)
+        self.provider_changed.connect(lambda _name: self.plain_talk_box.refresh())
         window.add_page("模型配置", self.model_page)
         self.autonomy_page = AutonomyPage(
             self.scheduler,
@@ -1189,11 +1449,30 @@ class AtiApplication(QObject):
 
             self.emotion_page = EmotionPage(self.emotion, granted=lambda: self.capabilities.is_granted(FEEL_EMOTION))
             window.add_page("她的情绪", self.emotion_page)
+        from ati.dev.motion_page import MotionPage
+
+        self.motion_page = MotionPage(
+            settings=lambda: self.motion_settings,
+            defaults=self.settings.app.motion,
+            save=self.save_motion_settings,
+            describe=self.body.describe_feel,
+        )
+        window.add_page("运动感知", self.motion_page)
         if self.wishes is not None:
             from ati.dev.wishes_page import WishesPage
 
             self.wishes_page = WishesPage(self.wishes)
             window.add_page("她想要的", self.wishes_page)
+        if self.computer is not None and self.alarms is not None:
+            from ati.dev.computer_page import ComputerPage
+
+            self.computer_page = ComputerPage(
+                self.computer, self.alarms,
+                settings=lambda: self.computer_settings,
+                defaults=self.settings.app.computer,
+                save=self.save_computer_settings,
+            )
+            window.add_page("电脑", self.computer_page)
         self.capability_page = CapabilityPage(
             self.capabilities,
             available=self.capability_available,
@@ -1218,6 +1497,17 @@ class AtiApplication(QObject):
             learning_usage=self.learning.usage_text if self.learning is not None else None,
         )
         window.add_page("运行状态", self.status_page)
+        from ati.dev.context_page import ContextPage
+
+        self.context_page = ContextPage(
+            settings=lambda: self.agent_settings,
+            defaults=self.settings.app.agent,
+            save=self.save_agent_settings,
+            history=self.history,
+            builder=self.context_builder,
+            conversation=self.conversation,
+        )
+        window.add_page("对话长度", self.context_page)
         from ati.dev.startup_page import StartupPage
 
         self.startup_page = StartupPage(
@@ -1291,6 +1581,8 @@ class AtiApplication(QObject):
                        generated=lambda: self.context_builder.carrier_facts),
             file_part("资料库", character_dir / LORE_FILE, "不全文发送：每次按话题挑出相关的几条，放在「你想起来的事」里。"),
             builtin_part("决策提示词", DECISION, "每次请求的最后：收到事件之后怎么想、怎么决定。"),
+            builtin_part("说话的样子（去 AI 腔）", PLAIN_TALK,
+                         "对话用的模型开了「去 AI 腔」（「模型配置」页）才加在系统提示词最后。国产模型默认开。"),
             builtin_part("情绪倾向", TENDENCIES,
                          "按「## 段名」分段：「平时」一直附上，其余（无聊、开心……）只在她真的是那种状态时附在「你现在的状态」后面。"
                          "写的是倾向，做不做由她决定。要开放「感受自己的情绪」才附。"),
@@ -1329,6 +1621,7 @@ class AtiApplication(QObject):
             self.semantic.set_lore(self.recollection.lore.entries)
         if self.emotion is not None:
             self.emotion.tendencies = self._read_tendencies(character)
+        self.plain_talk_text = self._read_plain_talk_prompt()
         log.info("提示词和角色资料已重新读取（资料库 %d 条）", len(self.recollection.lore))
         return None
 
@@ -1473,6 +1766,12 @@ class AtiApplication(QObject):
         if self.wishes is not None:
             # 程序没开着时放进「收到的」的文件：两秒后再看一次大小，放好了就告诉她
             self.wishes.scan()
+        if self.alarms is not None:
+            # 闹钟：错过了的告诉她，之后等下一个
+            self.alarms.start()
+        if self.memory_store is not None:
+            # 上一次运行最后还没压进摘要的交流，在后台压进去
+            self.history.catch_up(self.memory_store.session_id)
 
     @Slot()
     def _on_window_closed(self) -> None:
@@ -1486,6 +1785,13 @@ class AtiApplication(QObject):
         """用户要求退出：停止一切活动并结束程序。任何情况下都不得阻止退出。"""
         self.shutdown()
         self._qt_app.exit(EXIT_OK)
+
+    @Slot()
+    def restart(self) -> None:
+        """用户要求重启：和退出一样停下一切、保存；程序退出到最后（放开「只运行一个」的锁之后）再启动一个新的。"""
+        log.info("用户要求重启")
+        self.restart_requested = True
+        self.quit()
 
     def shutdown(self) -> None:
         """取消全部动作、停止输出、丢弃未完成的模型请求、移除托盘图标。可以重复调用。"""
@@ -1631,6 +1937,7 @@ def run(argv: Sequence[str] | None = None, root: Path | str | None = None) -> in
     setup_logging(settings.app.logging, settings.log_dir)
     install_excepthook()
     log.info("ATI %s 启动，数据文件夹：%s（程序：%s）", __version__, settings.root, program_dir())
+    use_system_certificates()
     if copied:
         log.info(
             "第一次使用这个数据文件夹：从 %s 复制了 %d 个文件（只复制，没有删除或覆盖任何东西）",
@@ -1707,6 +2014,11 @@ def run(argv: Sequence[str] | None = None, root: Path | str | None = None) -> in
     application.shutdown()
     instance.release()
     log.info("程序正常退出，退出码 %d", code)
+    if application.restart_requested:
+        # 锁已经放开了，新的程序不会以为还有一个在运行
+        from ati.system.restart import restart_command, start_again
+
+        start_again(restart_command(argv))
     shutdown_logging()
     return code
 

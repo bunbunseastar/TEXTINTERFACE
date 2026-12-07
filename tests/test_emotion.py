@@ -248,6 +248,43 @@ def test_changes_are_recorded_and_survive_a_restart(store, qapp):
     assert again.last_feeling()["feeling"] == "开心"
 
 
+def test_a_stretch_of_chat_lifts_the_mood_only_once(store, qapp):
+    """1.12.6，用户：「一段时间一直聊因为【用户发来消息】涨一次就行了，不用每条都长，还是要她自己说。」"""
+    clock = Clock(at(14))
+    service = EmotionService(store, clock=clock, tick=False)
+    service.on_user_message("[测试] 你好")
+    first = service.current()
+    for _ in range(10):
+        clock.now += 60
+        service.on_user_message("[测试] 接着聊")
+    later = service.current()
+    assert later.mood <= first.mood + 0.5 and later.dim("happy") <= first.dim("happy") + 0.5
+    assert [row["cause"] for row in service.rows(since=0)] == ["用户发来消息"]  # 后面的不单独记
+    clock.now += 31 * 60  # 隔了半个多小时再来：算新的一段
+    service.on_user_message("[测试] 我回来了")
+    assert [row["cause"] for row in service.rows(since=0)][-1] == "用户发来消息"
+    again = EmotionService(store, clock=clock, tick=False)  # 重启之后接着聊：也不算新的一段
+    store.conn.execute("INSERT INTO messages (at, role, text) VALUES (?, 'user', '[测试] 刚说的')", (clock.now,))
+    again = EmotionService(store, clock=clock, tick=False)
+    clock.now += 60
+    count = len(again.rows(since=0))
+    again.on_user_message("[测试] 重启后")
+    assert len(again.rows(since=0)) == count
+
+
+def test_pin_undone_makes_her_cross(store, qapp):
+    clock = Clock(at(14))
+    service = EmotionService(store, clock=clock, tick=False)
+    before = service.current()
+    service.on_pin_undone(1)
+    once = service.current()
+    service.on_pin_undone(3)
+    thrice = service.current()
+    assert once.dim("angry") > before.dim("angry") and once.dim("sad") > before.dim("sad") and once.mood < before.mood
+    assert thrice.dim("angry") - once.dim("angry") > once.dim("angry") - before.dim("angry")
+    assert service.rows(since=0)[-1]["cause"] == "你设的置顶被用户取消了（连续第 3 次）"
+
+
 def test_time_only_writes_a_row_when_something_really_changed(store, qapp):
     clock = Clock(at(14))
     service = EmotionService(store, clock=clock, tick=False)

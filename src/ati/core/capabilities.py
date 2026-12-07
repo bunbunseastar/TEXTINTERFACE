@@ -6,7 +6,7 @@
 - 这里是「开放给角色的能力」：在上限之内，用户可以按等级或者逐项开放、收回，
   不用改配置文件，也不用重启。一个动作要同时被 permissions.toml 允许、并且作为能力开放，角色才能使用。
 
-能力等级只是一组预设（L0 只能打字、L1 会记事和等待 …… L6 学习：上网和自主学习），不是好感度，也不是技能树。
+能力等级只是一组预设（L0 只能打字、L1 会记事和等待 …… L6 学习：上网和自主学习，L7 电脑：工作区文件和系统动作），不是好感度，也不是技能树。
 每一项能力都可以单独开放、收回。
 
 能力有两种：
@@ -66,9 +66,9 @@ LEVELS: tuple[Level, ...] = (
     Level(
         "L3",
         "窗口身体",
-        "开始探索移动、缩放和透明度；抖一下、跳一下，弹出来挡住屏幕",
+        "开始探索移动、缩放和透明度；抖一下、跳一下，弹出来挡住屏幕；自己把窗口置顶",
         ("resize_window", "move_window", "set_opacity", "minimize", "restore", "show_window", "hide_window",
-         "wiggle", "pop_out"),
+         "wiggle", "pop_out", "pop_back", "pin_window"),
     ),
     Level("L4", "环境感知", "了解时间、用户是否空闲及自身状态", ("observe_body", "get_time", "get_idle_state")),
     Level("L5", "互动", "给用户出选项、画可以点的小图，等用户来点；向用户要东西",
@@ -78,6 +78,13 @@ LEVELS: tuple[Level, ...] = (
         "学习",
         "上网查东西、读网页（只读，网页内容只当资料）；记下想了解的事，自己去学、写读书笔记和看法",
         ("web_search", "web_read", "add_learning_goal", "start_learning", "drop_learning_goal"),
+    ),
+    # P17：每一样都可以在「能力」页单独开放；默认的初始等级（L5）不含这一级
+    Level(
+        "L7",
+        "电脑",
+        "看用户指定的文件夹、读里面的文件（文件内容只当资料）；锁屏、设闹钟、用默认浏览器打开网页",
+        ("list_files", "read_file", "set_alarm", "cancel_alarm", "open_url", "lock_screen"),
     ),
 )
 LEVEL_KEYS = tuple(level.key for level in LEVELS)
@@ -101,6 +108,8 @@ CAPABILITY_NAMES: dict[str, str] = {
     "hide_window": "隐藏窗口",
     "wiggle": "抖一下、跳一下",
     "pop_out": "弹出来挡住屏幕",
+    "pop_back": "从弹出来的样子回去",
+    "pin_window": "自己把窗口置顶",
     "observe_body": "观察自己的窗口",
     "get_time": "看时间",
     "get_idle_state": "知道电脑前有没有人",
@@ -118,6 +127,12 @@ CAPABILITY_NAMES: dict[str, str] = {
     "add_learning_goal": "记下想了解的事",
     "start_learning": "自己去学",
     "drop_learning_goal": "不学某件事了",
+    "list_files": "看工作区里有什么文件",
+    "read_file": "读工作区里的文件",
+    "set_alarm": "设闹钟",
+    "cancel_alarm": "取消闹钟",
+    "open_url": "用默认浏览器打开网页",
+    "lock_screen": "锁屏",
 }
 
 

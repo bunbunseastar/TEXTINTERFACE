@@ -44,6 +44,55 @@ UNFINISHED = "（没说完）"
 _GRAY = "#888888"
 _CHOICE = "background-color:#e3e6e4; color:#555555;"
 _CHOSEN = "background-color:#5b7d63; color:#ffffff; font-weight:bold;"
+#: 她的话照她窗口里的样子显示（1.12.8）：她的字色是配深色底的，所以底色也照窗口的
+_HER_BACKGROUND = "#101411"
+#: 记录里字最大显示多大（喊的那句可能有一百多 pt）
+MAX_SHOWN_PT = 48
+_POP_MODES = {"center": "屏幕中间", "full": "铺满屏幕"}
+
+
+def describe_window_action(action: str, params: dict) -> str:
+    """她动了窗口：写成一句灰色的说明（不带名字，前面由调用的地方加）。"""
+    result = params.get("result") or {}
+    if action == "resize_window":
+        width, height = result.get("width", params.get("width")), result.get("height", params.get("height"))
+        return f"把窗口调成 {width}×{height}"
+    if action == "move_window":
+        return f"把窗口挪到 ({result.get('x', params.get('x'))}, {result.get('y', params.get('y'))})"
+    if action == "set_opacity":
+        return f"把窗口透明度调到 {result.get('opacity', params.get('opacity'))}"
+    if action == "wiggle":
+        kind = result.get("kind", params.get("kind", "shake"))
+        times = result.get("times", params.get("times", 2))
+        return f"把窗口{'上下跳' if kind == 'jump' else '左右晃'}了 {times} 下"
+    if action == "pop_out":
+        mode = _POP_MODES.get(result.get("mode", params.get("mode", "center")), "屏幕中间")
+        seconds = result.get("seconds", params.get("seconds"))
+        return f"弹出来挡住屏幕（{mode}" + (f"，{seconds:g} 秒）" if isinstance(seconds, (int, float)) else "，一直挡着）")
+    if action == "pop_back":
+        return "从弹出来的样子回去了" if result.get("went_back", True) else ""
+    if action == "pin_window":
+        if result.get("changed") is False:
+            return ""
+        return "把窗口置顶" if result.get("on", params.get("on")) else "取消了窗口置顶"
+    if result.get("changed") is False:
+        return ""
+    return {"minimize": "把窗口最小化了", "restore": "把窗口从最小化恢复了", "hide_window": "把窗口藏起来了",
+            "show_window": "把窗口显示出来了"}.get(action, "")
+
+
+def her_style(item: dict) -> str:
+    """她的话的样子：字号、颜色（记录里有的才加）。"""
+    parts = []
+    size = item.get("font_size")
+    if isinstance(size, (int, float)) and size > 0:
+        parts.append(f"font-size:{min(float(size), MAX_SHOWN_PT):g}pt;")
+    color = item.get("color")
+    if isinstance(color, str) and color.startswith("#"):
+        parts.append(f"color:{html.escape(color)}; background-color:{_HER_BACKGROUND};")
+    if item.get("shout"):
+        parts.append("font-weight:bold;")
+    return " ".join(parts)
 
 
 def _day_label(day: str, count: int) -> str:
@@ -243,8 +292,16 @@ def render_chat(
         if item["kind"] == "message":
             who = you if item["role"] == "user" else her
             text = html.escape(item["text"]).replace("\n", "<br>")
+            style = her_style(item) if item["role"] != "user" else ""
+            if style:
+                text = f'<span style="{style}">{text}</span>'
             tail = "" if item["complete"] else f'<span style="color:{_GRAY}">{UNFINISHED}</span>'
-            parts.append(f'<p style="{gap}">{stamp}<b>{html.escape(who)}</b>：{text}{tail}</p>')
+            shout = f'<span style="color:{_GRAY}">（喊）</span>' if item.get("shout") else ""
+            parts.append(f'<p style="{gap}">{stamp}<b>{html.escape(who)}</b>{shout}：{text}{tail}</p>')
+        elif item["kind"] == "window":
+            what = describe_window_action(item["action"], item.get("params") or {})
+            if what:
+                parts.append(f'<p style="{gap}">{stamp}<span style="color:{_GRAY}">（{html.escape(her)}{html.escape(what)}）</span></p>')
         elif item["kind"] == "choices":
             clicked = _clicked_after(items, index, {CHOICE_MESSAGE.format(option=option) for option in item["options"]})
             chips = []

@@ -124,6 +124,8 @@ P11 的独立验收脚本是 `tools/growth_eval.py`。只在同意实际 API 费
 | `src/ati/learning/` | P13 自主学习：`book.py` 想了解的事、每次学习、读书笔记（记忆库的三张表），`worker.py` 学一次的流程（每一步模型调用只返回 JSON，网页经过 `web/service.py` 的摘录）和每次决定时附上的「想了解的事」，`actions.py` 三个动作 |
 | `src/ati/emotion/` | P15 情绪：`model.py` 心情、精力、无聊的数和规则（思路借自 dsh-emotion，MIT），九种情绪、压力、组合（借自 dsh-emotion-state，MIT；只有计算），`service.py` 跟着发生的事和时间变、记进记忆库的 `emotion_log`（v7；v8 加各种情绪）、每次决定时附上的「你现在的状态」；决定里的 `feeling` 在 `core/protocol.py`，「她的情绪」页在 `dev/emotion_page.py` |
 | `src/ati/wishes/` | P16 她想要的东西：`service.py` 清单（记忆库 v9 的 `wishes`、`received_files`）、工作区「收到的」文件夹、发现新放进来的文件（文件夹通知 + 每分钟检查，大小两次一样才算放好）、`wish_answered` 事件和「你想要的东西」，`actions.py` 动作 `want`；页面在 `dev/wishes_page.py` |
+| `src/ati/core/history_summary.py` | 1.12.5 对话长度：`HistoryFolder` 记着摘要和「从第几轮之后给原文」，原文攒够了用「记忆」的模型在后台压一批进摘要（存在记忆库 `agent_state.history_summary`，启动时补压上一次运行没压的）；`ContextBuilder(history_window=…)` 用它。页面在 `dev/context_page.py`，设置存 `data/agent.json`（`AgentStore`） |
+| `src/ati/computer/` | P17 操控电脑：`files.py` 工作区路径检查、列文件夹、取出文字（PDF、docx、pptx、epub、纯文本）、分段；`media.py` 图片缩小、ffmpeg（找、读时长、抽帧、下载并核对校验码）；`service.py` 读文件（后台取内容 → 没有动作可用的摘录或看图）、打开网页、锁屏、`computer_log`；`alarms.py` 闹钟（记忆库 v10 的 `alarms`、`alarm_rang` 事件）；`actions.py` 六个动作；页面在 `dev/computer_page.py` |
 | `src/ati/actions/body_language.py` | P16 肢体表达：`pop_out`（`PopOutStage` 记着弹出来之前的样子、每小时的次数，到时间、暂停、退出时放回去，用户动了窗口就不放）、`wiggle`、`shout` |
 | `src/ati/emotion/tendencies.py` | P16 情绪倾向：`tendencies.md` 按「## 段名」分段，什么状态附哪一段 |
 | `src/ati/self_model/` | P11 自我认识：证据门槛、独立审查、批准和回滚、人格体检。与同一人设的记忆共用数据库，聊天动作无权写入 |

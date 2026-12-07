@@ -93,11 +93,28 @@ class CancelToken:
             raise LLMProviderError("请求已取消", kind="cancelled")
 
 
+class LLMImage(BaseModel):
+    """消息里附带的一张图片（P17「看图」）。只有用户消息可以带图片。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: image/jpeg、image/png 等
+    media_type: Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
+    #: base64 编码的图片内容
+    data: str = Field(min_length=1)
+
+    @property
+    def data_url(self) -> str:
+        return f"data:{self.media_type};base64,{self.data}"
+
+
 class LLMMessage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     role: Literal["system", "user", "assistant"]
     content: str
+    #: 附带的图片（只用于「看图」；要选能看图的模型）
+    images: tuple[LLMImage, ...] = ()
 
 
 class LLMRequest(BaseModel):
@@ -123,6 +140,9 @@ class TokenUsage(BaseModel):
 
     prompt_tokens: int = Field(default=0, ge=0)
     completion_tokens: int = Field(default=0, ge=0)
+    #: 输入里命中服务商缓存的部分（已经算在 prompt_tokens 里；服务商没有说时为 0）。
+    #: 命中的部分通常便宜很多（DeepSeek 约为十分之一）。
+    cached_tokens: int = Field(default=0, ge=0)
 
     @property
     def total_tokens(self) -> int:

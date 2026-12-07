@@ -25,6 +25,18 @@ CONDITIONS: dict[str, Callable[[EmotionState], bool]] = {
     "困了": lambda state: state.energy <= 25,
 }
 
+#: 她自己说的心情词 → 哪一段（她刚说过自己开心，就算数还没到「开心」的门槛，也附上那一段）
+WORD_SECTIONS: dict[str, str] = {
+    "开心": "开心", "轻快": "开心", "兴奋": "开心",
+    "好奇": "好奇",
+    "无聊": "无聊",
+    "低落": "难过", "委屈": "难过", "难过": "难过",
+    "生气": "生气", "烦": "生气",
+    "累": "困了",
+}
+#: 她说过的心情多久之内算数（秒）
+SAID_SECONDS = 30 * 60
+
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
@@ -45,6 +57,12 @@ def parse(text: str) -> dict[str, str]:
     return {name: body for name, body in sections.items() if body}
 
 
-def select(state: EmotionState, sections: dict[str, str]) -> list[tuple[str, str]]:
-    """现在该附上的几段：(段名, 字)。认不出的段名不附。"""
-    return [(name, sections[name]) for name, holds in CONDITIONS.items() if name in sections and holds(state)]
+def select(state: EmotionState, sections: dict[str, str], said: str | None = None) -> list[tuple[str, str]]:
+    """现在该附上的几段：(段名, 字)。认不出的段名不附。
+
+    said：她最近自己说的心情词（SAID_SECONDS 之内）。数是程序算的，她自己说的也算：说了开心就附「开心」。"""
+    from_word = WORD_SECTIONS.get(said or "")
+    return [
+        (name, sections[name]) for name, holds in CONDITIONS.items()
+        if name in sections and (holds(state) or name == from_word)
+    ]

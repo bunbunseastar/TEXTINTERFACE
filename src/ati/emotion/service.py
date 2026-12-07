@@ -24,6 +24,7 @@ from ati.core.agent import CHOICE_MESSAGE, PICTURE_MESSAGE
 from ati.core.conversation import Turn
 from ati.core.scheduler import format_duration
 from ati.emotion.model import (
+    CHAT_STRETCH_SECONDS,
     DIM_LABEL,
     MAX_FAILURES_COUNTED,
     MAX_SPEAK_COUNTED,
@@ -42,7 +43,7 @@ from ati.emotion.model import (
     intensity,
     label,
 )
-from ati.emotion.tendencies import select as select_tendencies
+from ati.emotion.tendencies import SAID_SECONDS, select as select_tendencies
 from ati.memory.store import MemoryStore, date_start
 
 log = logging.getLogger("ati.emotion")
@@ -125,6 +126,11 @@ class EmotionService(QObject):
         self._state = self._logged
         #: 说了几段话、精力已经扣了、还没记进哪一行（下一行的原因里带上）
         self._unlogged_speech = 0
+        #: 用户上一次发来消息的时间（包括上一次运行的，算「连着聊」用）
+        try:
+            self._last_user_at: float | None = store.last_message_at("user")
+        except sqlite3.Error:
+            self._last_user_at = None
         self._timer: QTimer | None = None
         if tick:
             self._timer = QTimer(self)
@@ -177,8 +183,21 @@ class EmotionService(QObject):
     def on_user_message(self, text: str) -> None:
         if is_choice_text(text):
             self._event(["user_choice"], "用户点了你给的选项或画的图")
-        else:
-            self._event(["user_message"], "用户发来消息")
+            return
+        now = self._clock()
+        last, self._last_user_at = self._last_user_at, now
+        if last is not None and 0 <= now - last < CHAT_STRETCH_SECONDS:
+            # 一直在聊：只算第一条。后面的只让她不无聊，不单独记一行；心情怎么变由她自己说
+            self._state = apply_rule(self._settled(), RULES["user_chatting"])
+            return
+        self._event(["user_message"], "用户发来消息")
+
+    def on_pin_undone(self, times: int) -> None:
+        """她设的置顶被用户取消了（1.12.6）。times：连续第几次（最多算三次）。"""
+        times = max(1, min(int(times), 3))
+        cause = "你设的置顶被用户取消了" + (f"（连续第 {times} 次）" if times > 1 else "")
+        before = self._settled()
+        self._commit("event", cause, before, apply_rule(before, RULES["pin_undone"], times))
 
     def on_user_window(self, description: str) -> None:
         self._event(["user_window"], description)
@@ -416,7 +435,9 @@ class EmotionService(QObject):
             "这些数是程序按发生的事和时间算的，是你此刻大概的状态；程序读不懂话里的意思，话让你心情怎么变了，要你自己用 feeling 说。"
             "表不表现出来、怎么表现，由你自己决定。"
         )
-        chosen = select_tendencies(state, self.tendencies)
+        last = self.last_feeling()
+        said = last["feeling"] if last is not None and now - last["at"] <= SAID_SECONDS else None
+        chosen = select_tendencies(state, self.tendencies, said)
         if chosen:
             lines.append("")
             lines.append("人在这些状态下常有的倾向（只是倾向，做不做、做什么，由你自己决定）：")

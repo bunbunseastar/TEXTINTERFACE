@@ -1,4 +1,4 @@
-"""系统托盘：显示窗口、暂停、置顶、退出。
+"""系统托盘：显示窗口、暂停、置顶、重启、退出。
 
 托盘菜单属于用户，不属于角色。角色不能操作这里的任何东西。
 """
@@ -47,6 +47,8 @@ def make_app_icon() -> QIcon:
 class TrayController(QObject):
     #: 用户在托盘菜单中选择了退出
     quit_requested = Signal()
+    #: 用户在托盘菜单中选择了重启（1.12.2）
+    restart_requested = Signal()
 
     def __init__(self, body: TerminalBody, app_name: str, icon: QIcon, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -66,11 +68,13 @@ class TrayController(QObject):
         self.pin_action = self.menu.addAction("窗口置顶")
         self.pin_action.setCheckable(True)
         self.pin_action.setChecked(body.window.is_always_on_top)
-        self.pin_action.triggered.connect(body.window_controller.set_always_on_top)
+        self.pin_action.triggered.connect(body.window.user_set_always_on_top)
 
         self._extra_separator = self.menu.addSeparator()
         #: 其他部分加入的菜单项放在这条分隔线上方
         self.extra_separator = self._extra_separator
+        self.restart_action = self.menu.addAction("重启")
+        self.restart_action.triggered.connect(self.restart_requested)
         self.quit_action = self.menu.addAction("退出")
         self.quit_action.triggered.connect(self.quit_requested)
 
@@ -91,13 +95,13 @@ class TrayController(QObject):
         self.tray.show()
 
     def add_action(self, text: str, callback) -> None:
-        """在「退出」上方增加一个菜单项。"""
+        """在「重启」「退出」上方（分隔线上面）增加一个菜单项。"""
         action = QAction(text, self.menu)
         action.triggered.connect(lambda _checked=False: callback())
         self.menu.insertAction(self._extra_separator, action)
 
     def add_menu(self, title: str) -> QMenu:
-        """在「退出」上方增加一个子菜单并返回它。"""
+        """在「重启」「退出」上方（分隔线上面）增加一个子菜单并返回它。"""
         submenu = QMenu(title, self.menu)
         self.menu.insertMenu(self._extra_separator, submenu)
         return submenu

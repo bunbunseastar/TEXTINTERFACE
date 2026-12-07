@@ -74,7 +74,11 @@ class OllamaProvider(HttpProvider):
     def _call(self, request: LLMRequest, mode: StructuredMode, cancel: CancelToken | None) -> LLMResponse:
         body: dict[str, Any] = {
             "model": self.model,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            # Ollama 的图片写在消息的 images 里（base64，不带 data: 前缀）
+            "messages": [
+                {"role": m.role, "content": m.content, **({"images": [i.data for i in m.images]} if m.images else {})}
+                for m in request.messages
+            ],
             "stream": False,
         }
         model_options: dict[str, Any] = {}

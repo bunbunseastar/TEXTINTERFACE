@@ -110,6 +110,8 @@ def build_rig(
     wall_clock=None,
     today=None,
     prepare=None,
+    plain_talk=None,
+    extra_system=None,
     **agent_options: Any,
 ) -> Rig:
     """autonomy：给出时同时装上事件总线和调度器（和程序里的接法一样）。
@@ -143,8 +145,11 @@ def build_rig(
         config=config,
         autonomy_status=scheduler.describe_for_model if scheduler is not None else None,
         prefer_window_expression=(lambda: scheduler.settings.prefer_window_expression) if scheduler else None,
+        extra_system=extra_system,
     )
     kwargs: dict[str, Any] = {"clock": clock} if clock is not None else {}
+    if plain_talk is not None:
+        kwargs["plain_talk"] = plain_talk
     if scheduler is not None:
         kwargs["autonomy_gate"] = scheduler.blocked_reason
         kwargs["observations"] = scheduler.take_pending

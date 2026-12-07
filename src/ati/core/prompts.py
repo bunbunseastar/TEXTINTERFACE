@@ -36,7 +36,9 @@ REFLECTION = "reflection.md"
 DIARY = "diary.md"
 #: 情绪倾向（P16）：按「## 段名」分段，程序按她此刻的状态挑几段附在「你现在的状态」后面
 TENDENCIES = "tendencies.md"
-BUILTIN_NAMES = (SYSTEM, DECISION, MEMORY_EXTRACTION, REFLECTION, DIARY, TENDENCIES)
+#: 说话的样子（去 AI 腔，1.13.0）：对话用的模型开了「去 AI 腔」才加进系统提示词
+PLAIN_TALK = "plain_talk.md"
+BUILTIN_NAMES = (SYSTEM, DECISION, MEMORY_EXTRACTION, REFLECTION, DIARY, TENDENCIES, PLAIN_TALK)
 
 #: 旧格式：整份系统提示词（人设和规则写在一起）
 LEGACY_SYSTEM = "agent_system.md"

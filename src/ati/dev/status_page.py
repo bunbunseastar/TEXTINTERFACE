@@ -34,6 +34,14 @@ VIEW_PROBLEMS = "警告和错误（本次运行）"
 VIEW_LOG = f"程序日志（最近 {LOG_TAIL_LINES} 行）"
 
 
+def cache_text(counts) -> str:
+    """输入里有多少命中了缓存（服务商没有说时不写）。"""
+    cached = int(getattr(counts, "cached_tokens", 0) or 0)
+    if cached <= 0 or counts.prompt_tokens <= 0:
+        return ""
+    return f"（缓存命中 {cached:,}，{cached * 100 // counts.prompt_tokens}%）"
+
+
 def read_log_tail(path: Path, lines: int = LOG_TAIL_LINES, max_bytes: int = LOG_TAIL_BYTES) -> str:
     """日志文件最后若干行。文件很大时只读结尾的一段。"""
     try:
@@ -161,13 +169,13 @@ class StatusPage(QWidget):
             lines.append(f"对话模型：{self._describe_backend()}")
         lines.append(
             f"本次运行：{counts.turns} 轮，向模型发了 {counts.model_requests} 次请求"
-            f"（没得到有效决定 {counts.failed_turns} 轮），token 输入 {counts.prompt_tokens:,} / 输出 {counts.completion_tokens:,}；"
+            f"（没得到有效决定 {counts.failed_turns} 轮），token 输入 {counts.prompt_tokens:,}{cache_text(counts)} / 输出 {counts.completion_tokens:,}；"
             f"记忆整理 {counts.consolidations} 次"
         )
         today = self._today
         lines.append(
             f"今天合计：{today.turns} 轮，{today.model_requests} 次请求，"
-            f"token 输入 {today.prompt_tokens:,} / 输出 {today.completion_tokens:,}"
+            f"token 输入 {today.prompt_tokens:,}{cache_text(today)} / 输出 {today.completion_tokens:,}"
         )
         if self._scheduler is not None:
             status = self._scheduler.status()

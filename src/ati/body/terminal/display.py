@@ -108,6 +108,11 @@ class TerminalDisplay(QTextEdit):
         #: 按下鼠标时指着的选项（松开时还指着同一个才算点了）
         self._pressed_href = ""
         self.viewport().setMouseTracking(True)
+        #: 是不是停在最底下（窗口大小变了以后还停在最底下；用户往上翻了就不动）
+        self._following = True
+        bar = self.verticalScrollBar()
+        bar.valueChanged.connect(self._remember_position)
+        bar.rangeChanged.connect(self._keep_following)
 
     # ---- 文字 ----
 
@@ -388,6 +393,14 @@ class TerminalDisplay(QTextEdit):
         return previous.isValid() and previous.length() <= 1
     def _at_line_start(self) -> bool:
         return self.document().lastBlock().length() <= 1
+
+    def _remember_position(self, _value: int = 0) -> None:
+        self._following = self._is_at_bottom()
+
+    def _keep_following(self, _minimum: int = 0, _maximum: int = 0) -> None:
+        """可滚动的范围变了（窗口变大变小、字号变了）：原来停在最底下的，仍旧停在最底下。"""
+        if self._following:
+            self.scroll_to_bottom()
 
     def _is_at_bottom(self) -> bool:
         bar = self.verticalScrollBar()

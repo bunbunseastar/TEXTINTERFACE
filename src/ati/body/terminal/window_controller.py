@@ -88,12 +88,24 @@ class TerminalWindowController(WindowController):
     def set_always_on_top(self, enabled: bool) -> None:
         self._window.set_always_on_top(enabled)
 
+    def last_user_pin(self) -> tuple[bool, float] | None:
+        return self._window.user_pin_choice
+
+    def pin_reversals(self) -> list[float]:
+        return list(self._window.pin_reversals)
+
+    def set_always_on_top_by_her(self, enabled: bool) -> None:
+        self._window.set_always_on_top(enabled)
+        self._window.her_pin = bool(enabled)
+
     def bring_to_front(self) -> None:
         window = self._window
         if not window.isVisible() or window.isMinimized():
             return
         # 真实的 Windows 桌面上交给系统（不激活窗口）；别的平台用 Qt 的 raise_()，也不激活
-        if QGuiApplication.platformName() == "windows" and bring_to_front_without_activating(int(window.winId())):
+        if QGuiApplication.platformName() == "windows" and bring_to_front_without_activating(
+            int(window.winId()), keep_on_top=window.is_always_on_top
+        ):
             return
         window.raise_()
 

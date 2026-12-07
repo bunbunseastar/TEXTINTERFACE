@@ -22,7 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ati.llm.base import CancelToken, LLMProviderError, LLMRequest, LLMResponse, StructuredMode, TokenUsage
+from ati.llm.base import CancelToken, LLMMessage, LLMProviderError, LLMRequest, LLMResponse, StructuredMode, TokenUsage
 from ati.llm.http import error_excerpt, get_json, post_json, redact, status_error
 from ati.llm.http_provider import HttpProvider, check_base_url, check_key_env_name, load_key
 
@@ -141,7 +141,7 @@ class APIProvider(HttpProvider):
     def _call(self, request: LLMRequest, mode: StructuredMode, cancel: CancelToken | None) -> LLMResponse:
         body: dict[str, Any] = dict(self.options.extra_body)
         body["model"] = self.model
-        body["messages"] = [{"role": m.role, "content": m.content} for m in request.messages]
+        body["messages"] = [_message(m) for m in request.messages]
         body["stream"] = False
         temperature = request.temperature if request.temperature is not None else self.options.temperature
         if temperature is not None:
@@ -230,11 +230,22 @@ class APIProvider(HttpProvider):
             usage=TokenUsage(
                 prompt_tokens=_count(usage.get("prompt_tokens")),
                 completion_tokens=_count(usage.get("completion_tokens")),
+                cached_tokens=cached_tokens(usage),
             ),
             structured_mode=mode if request.response_schema is not None else None,
             truncated=finish_reason == "length",
             raw={"finish_reason": finish_reason, "id": data.get("id")},
         )
+
+
+def cached_tokens(usage: dict[str, Any]) -> int:
+    """输入里命中缓存的 token 数：DeepSeek 写在 prompt_cache_hit_tokens，OpenAI 一类写在
+    prompt_tokens_details.cached_tokens。都没有时为 0。"""
+    hit = _count(usage.get("prompt_cache_hit_tokens"))
+    if hit:
+        return hit
+    details = usage.get("prompt_tokens_details")
+    return _count(details.get("cached_tokens")) if isinstance(details, dict) else 0
 
 
 def _embedded_error(container: dict[str, Any], secrets: tuple[str, ...]) -> LLMProviderError | None:
@@ -262,6 +273,15 @@ def _tool_arguments(message: dict[str, Any]) -> str | None:
     if isinstance(arguments, dict):
         return json.dumps(arguments, ensure_ascii=False)
     return None
+
+
+def _message(message: LLMMessage) -> dict[str, Any]:
+    """OpenAI 兼容的消息。带图片时内容写成多段（文字 + image_url）。"""
+    if not message.images:
+        return {"role": message.role, "content": message.content}
+    parts: list[dict[str, Any]] = [{"type": "text", "text": message.content}]
+    parts += [{"type": "image_url", "image_url": {"url": image.data_url}} for image in message.images]
+    return {"role": message.role, "content": parts}
 
 
 def _content_text(content: Any) -> str | None:

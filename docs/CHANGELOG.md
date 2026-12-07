@@ -1,5 +1,54 @@
 # 版本变更记录 / Changelog
 
+## [1.14.2] · 运动感知、去 AI 腔、对话长度、操控电脑 / Motion sense, plain talk, context length, computer use
+
+这一版包含 1.11.1 之后的全部改动。
+
+### 运动感知（1.14.x）
+
+- **身上的感觉**：窗口被按、被拖、被晃、被甩之后，她身上会留下感觉。
+  - 按住的地方压感慢慢往上涨（不是一按就满），往旁边扩散；松开后慢慢退，默认 20 秒减半。
+  - 点哪里就积在哪里。被晃会晕一阵，被拖会有余劲。
+  - 她每次想事情时看到一段「你身上的感觉」，用话描述（例如「文字区右上角那块 10 秒前被按过，还有点麻，在退」），不报坐标和数字。
+- **按住会叫醒她**：按住窗口某处 1.5 秒以上再松开，会叫醒她一次，告诉她按的是哪里。标题栏、四条边、四个角的按压只在 Windows 上读得到。
+- **甩出去会滑**：快速拖着标题栏松手，窗口顺着滑一段、减速停下，不会滑出屏幕。
+- **拖着有分量**（Windows）：拖动时窗口稍微落后于鼠标。
+- **按住的地方发光**：窗口里被按的地方出现淡光。
+- **拖到一半就叫醒她**（默认关，多花调用）。
+- 这些都在「设置」→「运动感知」里开关、调参数。手感试验：`tools/motion_probe.py`（不调用模型）。
+
+### 去 AI 腔（1.13.0）
+
+- 按模型开关，在「模型配置」页最下面。没设过的，国产模型默认开，其他默认关。
+- 开着时有两层：
+  - 系统提示词最后加上「说话的样子」（不写台词，在「提示词」页可以改）；
+  - 程序在她的话显示之前查一遍，毛病的分数到门槛就把毛病告诉她，让她自己重说一次，两次里用毛病少的。查的是冒号、破折号、「不是……是……」、括号里的动作、排比、对仗、金句、书面词、客服腔、播报自己在干什么、说得太长。程序不改写她的话。
+
+### 对话长度（1.12.5–1.12.7）
+
+- 原文攒到「原文最多几轮」（默认 20）时，最早的一半在后台压进摘要。摘要存在记忆里，关掉再打开也接得上。
+- 原文一批一批地挪，DeepSeek 这类服务的前缀缓存能命中。
+- 新页「设置」→「对话长度」：大概花多少 token、最近一次缓存命中了多少、现在的摘要。
+
+### 操控电脑（1.12.0，新的能力等级 L7）
+
+- 读工作区里的文件：文字、PDF、Word、PPT、电子书、图片、视频。
+- 设闹钟、用默认浏览器打开网页（默认先问你）、锁屏（Windows）。每一样都有记录和每天的上限。
+- 读文件和读网页一样两步隔离：她只看到摘录。新的模型用途「看图」。新依赖 `pypdf`、`python-docx`、`python-pptx`。记忆库升级到 v10。
+
+### 其他
+
+- 她可以自己把窗口置顶（L3）。你取消三次以后，30 分钟内她不再自己置顶，这也会让她生气或难过。
+- 弹出来挡屏幕可以一直挡着，由她自己用 `pop_back` 回去（最长 30 分钟，到时程序替她放回去）。
+- 全屏弹出时铺满整个屏幕。
+- 一直在聊的时候，心情不再每条消息都涨，一段聊天涨一次。
+- 「聊天记录」保留她当时的字号、颜色、喊的那句和窗口动作。
+- 「记忆」页的「还没做完的事」可以标做完、标不做。
+- 托盘菜单加了「重启」。
+- HTTPS 改用操作系统自己的证书校验（新依赖 `truststore`），个别网站不再报证书错误。
+
+English: motion sense (pressure that builds where you press, spreads and fades, dizziness after shaking; long presses wake her; flings glide with inertia; optional drag weight and glow; she reads it as plain words, never numbers); a per-model "plain talk" guard against stilted AI-style phrasing (prompt plus a checker that asks her to rephrase once); rolling history summaries with prefix-cache-friendly batching; computer use at L7 (read workspace files incl. PDF/Office/images/video, alarms, open URLs, lock screen); she can pin her own window; pop-outs can stay until she returns; chat history keeps her styles and window actions; HTTPS uses the OS trust store via truststore.
+
 ## [1.11.0] · 自主意愿与肢体表达 / Body language and wishes
 
 - **肢体表达**：弹出来挡住屏幕（`pop_out`，不抢键盘焦点；每小时最多 3 次、一次最多 30 秒，免打扰和暂停时不做，你动了窗口她就停下）、抖一下跳一下（`wiggle`）、用很大的字喊一句（`shout`）。

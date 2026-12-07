@@ -115,7 +115,7 @@ def test_startup_page_is_in_the_settings_window(qapp, tmp_path, test_registry):
     try:
         app.start()
         app.open_settings()
-        assert app.settings_window.page_titles()[-2:] == ["运行状态", "启动与退出"]
+        assert app.settings_window.page_titles()[-3:] == ["运行状态", "对话长度", "启动与退出"]
         assert app.startup_page is not None and not app.startup_page.autostart_box.isChecked()
         assert str(app.settings.root) in app.startup_page.location_label.text()
     finally:

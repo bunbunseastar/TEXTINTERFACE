@@ -40,6 +40,7 @@ from ati.core.events import (
     TASK_DUE,
     LEARNING_FINISHED,
     WISH_ANSWERED,
+    ALARM_RANG,
     Event,
     EventBus,
 )
@@ -471,7 +472,9 @@ class Scheduler(QObject):
             return
         self._next_wake_at = earliest
         types = {event.type for event in self._pending}
-        if TASK_DUE in types:
+        if ALARM_RANG in types:
+            self._next_reason = "你定的闹钟到时间了。"
+        elif TASK_DUE in types:
             self._next_reason = "到了你记着的某件事的日子。"
         elif LEARNING_FINISHED in types:
             self._next_reason = "你在后台的一次学习结束了。"

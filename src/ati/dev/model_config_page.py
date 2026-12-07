@@ -254,6 +254,9 @@ class ModelConfigPage(QWidget):
         self.status_label.setWordWrap(True)
         action_row.addWidget(self.status_label, 1)
         layout.addLayout(action_row)
+        #: 别处加进来的一节（例如「去 AI 腔」）放在这里，「服务与密钥」上面
+        self._content_layout = layout
+        self._extra_index = layout.count()
 
         # ---- 服务与密钥 ----
         service_group = QGroupBox("服务与密钥")
@@ -338,6 +341,11 @@ class ModelConfigPage(QWidget):
             self.status_label.setText("保存的选择读不出来，现在显示的是 models.toml 里的设置。")
 
     # ---- 读取与显示 ----
+
+    def add_section(self, widget: QWidget) -> None:
+        """在「应用并保存」下面、「服务与密钥」上面加一节。"""
+        self._content_layout.insertWidget(self._extra_index, widget)
+        self._extra_index += 1
 
     @property
     def models(self) -> ModelsConfig:

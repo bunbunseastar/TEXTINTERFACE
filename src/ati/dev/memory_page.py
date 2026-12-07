@@ -19,6 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QStandardPaths, Qt, Slot
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -75,7 +76,13 @@ FILTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("只看已失效、已被取代的", ("invalid", "superseded")),
 )
 MEMORY_COLUMNS = ("编号", "内容", "类别", "来源", "可信度", "状态", "怎么记下的", "时间", "强度", "情绪")
-TASK_COLUMNS = ("编号", "还没做完的事", "记下时间", "定在哪天")
+TASK_COLUMNS = ("编号", "事情", "记下时间", "定在哪天", "现在")
+#: 做完了、不做了的事项在表里（划掉）留多久
+FINISHED_TASK_DAYS = 30
+#: 用户在这一页里标记事项时写的说明（用来分出是谁标的）
+USER_TASK_NOTE = "用户在「设置」窗口里修改"
+#: 事项表至少显示几行
+TASK_ROWS_VISIBLE = 6
 #: 日记列表最多显示多少篇
 DIARY_ROWS = 300
 
@@ -196,6 +203,15 @@ def _diary_text(entry: dict) -> str:
     return head + "\n\n" + entry["content"]
 
 
+def _task_state(task: dict) -> str:
+    """表里「现在」那一列：还没做 / 做完了（什么时候，谁标的）。"""
+    if task["status"] == "open":
+        return "还没做"
+    who = "你标的" if task["note"] == USER_TASK_NOTE else "她标的"
+    word = "做完了" if task["status"] == "done" else "不做了"
+    return f"{word}（{time.strftime('%m-%d %H:%M', time.localtime(task['updated_at']))}，{who}）"
+
+
 def _task_detail(task: dict) -> str:
     lines = [task["content"], "", f"记下时间：{_datetime(task['created_at'])}"]
     if task["due_at"]:
@@ -205,6 +221,9 @@ def _task_detail(task: dict) -> str:
         lines.append(due)
     else:
         lines.append("定在哪天：没有定日子")
+    lines.append(f"现在：{_task_state(task)}")
+    if task["status"] != "open" and task["note"] and task["note"] != USER_TASK_NOTE:
+        lines.append(f"她写的：{task['note']}")
     return "\n".join(lines)
 
 
@@ -290,9 +309,12 @@ class MemoryPage(QWidget):
         layout.addWidget(memories, 3)
 
         # ---- 还没做完的事 ----
-        tasks = QGroupBox("还没做完的事")
+        tasks = QGroupBox(f"还没做完的事（做完了、不做了的划掉显示，留 {FINISHED_TASK_DAYS} 天）")
         box = QVBoxLayout(tasks)
         self.task_table = self._table(TASK_COLUMNS, stretch=1)
+        # 至少看得到好几行（以前和别的几块分高度，常常只剩一行）
+        row_height = self.task_table.fontMetrics().height() + 12
+        self.task_table.setMinimumHeight(row_height * (TASK_ROWS_VISIBLE + 1) + 8)
         self.task_table.itemSelectionChanged.connect(self._sync_buttons)
         self.task_table.itemDoubleClicked.connect(lambda _item: self.view_selected_task())
         box.addWidget(self.task_table)
@@ -302,6 +324,9 @@ class MemoryPage(QWidget):
         self.done_button.clicked.connect(lambda: self._finish_selected_task("done"))
         self.drop_button = QPushButton("标记为不做了")
         self.drop_button.clicked.connect(lambda: self._finish_selected_task("dropped"))
+        self.reopen_button = QPushButton("改回没做完")
+        self.reopen_button.setToolTip("标错了：这件事还没做完")
+        self.reopen_button.clicked.connect(lambda: self._finish_selected_task("open"))
         self.task_view_button = QPushButton("查看…")
         self.task_view_button.setToolTip("在一个可以拉大的窗口里看这件事（也可以直接双击）")
         self.task_view_button.clicked.connect(lambda _checked=False: self.view_selected_task())
@@ -312,10 +337,11 @@ class MemoryPage(QWidget):
         self.task_delete_button.clicked.connect(self._delete_selected_task)
         row.addWidget(self.done_button)
         row.addWidget(self.drop_button)
+        row.addWidget(self.reopen_button)
         row.addWidget(self.task_edit_button)
         row.addWidget(self.task_delete_button)
         box.addLayout(row)
-        layout.addWidget(tasks, 1)
+        layout.addWidget(tasks, 2)
 
         # ---- 日记 ----
         diary = QGroupBox("她写的日记")
@@ -486,16 +512,28 @@ class MemoryPage(QWidget):
             if row["id"] == selected:
                 self.memory_table.selectRow(position)
 
+        selected_task = self.selected_task_id()
         tasks = self._store.open_tasks(limit=200)
-        self.task_table.setRowCount(len(tasks))
-        for position, task in enumerate(tasks):
+        finished = self._store.finished_tasks(time.time() - FINISHED_TASK_DAYS * 86400)
+        self.task_table.setRowCount(len(tasks) + len(finished))
+        for position, task in enumerate(tasks + finished):
             due = time.strftime("%Y-%m-%d", time.localtime(task["due_at"])) if task["due_at"] else ""
             if due and task["reminded_at"]:
                 due += "（已经叫醒过她）"
-            for column, value in enumerate((str(task["id"]), task["content"], _datetime(task["created_at"]), due)):
+            values = (str(task["id"]), task["content"], _datetime(task["created_at"]), due, _task_state(task))
+            for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, task["id"])
+                if task["status"] != "open":
+                    font = item.font()
+                    font.setStrikeOut(column != 4)
+                    item.setFont(font)
+                    item.setForeground(QColor("#8a8a8a"))
+                if column == 1:
+                    item.setToolTip(task["content"])
                 self.task_table.setItem(position, column, item)
+            if task["id"] == selected_task:
+                self.task_table.selectRow(position)
 
         self.backup_list.clear()
         for path in self._database.list_backups():
@@ -740,10 +778,15 @@ class MemoryPage(QWidget):
         self.activate_button.setEnabled(memory is not None and memory["status"] in ("invalid", "superseded"))
         self.edit_button.setEnabled(memory is not None)
         self.delete_button.setEnabled(memory is not None)
-        has_task = self.selected_task_id() is not None
+        task_id = self.selected_task_id()
+        task = self._store.get_task(task_id) if task_id is not None else None
         self.view_button.setEnabled(memory is not None)
-        for button in (self.done_button, self.drop_button, self.task_view_button, self.task_edit_button, self.task_delete_button):
-            button.setEnabled(has_task)
+        for button in (self.task_view_button, self.task_edit_button, self.task_delete_button):
+            button.setEnabled(task is not None)
+        open_task = task is not None and task["status"] == "open"
+        self.done_button.setEnabled(open_task)
+        self.drop_button.setEnabled(open_task)
+        self.reopen_button.setEnabled(task is not None and not open_task)
         self.restore_button.setEnabled(bool(self.backup_list.selectedItems()))
         running = self._consolidator is not None and self._consolidator.is_running
         self.extract_button.setEnabled(self._consolidator is not None and not running)
@@ -764,9 +807,10 @@ class MemoryPage(QWidget):
         task_id = self.selected_task_id()
         if task_id is None:
             return
-        self._store.finish_task(task_id, status, "用户在「设置」窗口里修改")
+        self._store.finish_task(task_id, status, USER_TASK_NOTE)
         log.info("用户把事项 #%d 标记为 %s", task_id, status)
-        self.message.setText(f"事项 #{task_id} 已标记为「{'做完了' if status == 'done' else '不做了'}」。")
+        word = {"done": "做完了", "dropped": "不做了", "open": "没做完"}[status]
+        self.message.setText(f"事项 #{task_id} 已标记为「{word}」。")
         self.refresh()
 
     def _edit_selected_memory(self) -> None:

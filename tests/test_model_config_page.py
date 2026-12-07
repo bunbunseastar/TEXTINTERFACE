@@ -120,7 +120,7 @@ def harness(qapp, tmp_path: Path, fake_server):
 def test_every_purpose_has_its_own_row(harness):
     h = harness()
     page = h.page
-    assert list(page.rows) == ["chat", "memory", "reflection", "embedding", "web", "learning"]
+    assert list(page.rows) == ["chat", "memory", "reflection", "embedding", "web", "learning", "vision"]
     assert page.selection("chat") == ("mock", "mock-echo")  # 没有保存过选择：对话用 models.toml 的 active
     for key in ("memory", "reflection", "embedding"):
         assert page.selection(key) == (None, "")

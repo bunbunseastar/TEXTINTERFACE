@@ -111,10 +111,15 @@ class PathsSection(_Section):
 class AgentSection(_Section):
     """角色核心：给模型看多少对话、失败后重试几次、调用频率上限。"""
 
-    #: 每次最多把最近多少轮对话交给模型
-    max_history_turns: int = Field(default=30, ge=1, le=200)
+    #: 每次最多把最近多少轮对话的原文交给模型。1.12.5 起：原文攒到这么多轮时，最早的一半压进摘要，
+    #: 所以平时给的是一半到这么多轮之间（见 core/history_summary.py）。
+    max_history_turns: int = Field(default=20, ge=2, le=200)
     #: 交给模型的近期对话总长度上限（字符）。超过时从最早的开始省略。
     max_history_chars: int = Field(default=24_000, ge=1_000, le=400_000)
+    #: 挪出去的老对话压成摘要（用「记忆」的模型，每压一批调用一次）。关掉就像以前一样直接不给
+    summarize_history: bool = True
+    #: 摘要最多多少字
+    max_summary_chars: int = Field(default=1500, ge=200, le=6000)
     #: 一次事件中，模型调用失败或输出无效时最多再试几次。硬性上限 5，不允许无限重试。
     max_retries: int = Field(default=2, ge=0, le=5)
     #: 网络类失败后等多久再试（秒）。每多试一次，等待时间翻倍。
@@ -250,14 +255,9 @@ class CapabilitiesSection(_Section):
     保存在 data/capabilities.json，以那里为准。
     """
 
-    #: L0 只能打字、L1 会记事和等待 …… L6 学习（上网和自主学习）。默认 L5：学习要用户自己在「能力」页开放
-    initial_level: Literal["L0", "L1", "L2", "L3", "L4", "L5", "L6"] = "L5"
-
-    @field_validator("initial_level", mode="before")
-    @classmethod
-    def _old_level_names(cls, value: object) -> object:
-        """1.9.0 有过 L7（自主学习），1.9.2 起和上网合成 L6「学习」：旧的写法照样能用。"""
-        return "L6" if value == "L7" else value
+    #: L0 只能打字、L1 会记事和等待 …… L6 学习（上网和自主学习），L7 电脑（P17）。
+    #: 默认 L5：学习和电脑要用户自己在「能力」页开放
+    initial_level: Literal["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"] = "L5"
 
 
 class EnvironmentSection(_Section):
@@ -333,6 +333,83 @@ class LearningSection(_Section):
     max_learned_confidence: float = Field(default=0.6, ge=0.1, le=0.9)
 
 
+class ComputerSection(_Section):
+    """操控电脑（P17）：工作区、看文件、锁屏、闹钟、打开网页。
+
+    这里是默认值。用户在「设置」→「电脑」里保存的设置在 data/computer.json，叠加在这里之上。
+    每一样还要 permissions.toml 允许、并且在「能力」页开放（L7「电脑」，可以逐项开放）才能用。
+    """
+
+    #: 她能看的文件夹。空字符串表示用默认的工作区（数据文件夹 workspace/<人设>，她收到的东西也在里面）
+    workspace: str = Field(default="", max_length=1000)
+    #: 每天最多读几个文件（每读一次要调用一次摘录或看图的模型）
+    max_reads_per_day: int = Field(default=40, ge=0, le=500)
+    #: 文字文件一段多少字（太长的分段读，一次读一段）
+    part_chars: int = Field(default=8000, ge=1000, le=40000)
+    #: 摘录（她看到的内容）最多多少字
+    max_digest_chars: int = Field(default=2000, ge=300, le=6000)
+    #: 能读的文件最大多少 MB（视频不算，视频只抽几帧）
+    max_file_mb: int = Field(default=50, ge=1, le=1000)
+    #: 看视频时抽几帧
+    video_frames: int = Field(default=4, ge=1, le=8)
+    #: ffmpeg 的位置（空字符串：先找程序下载的那份，再找系统里装的）
+    ffmpeg_path: str = Field(default="", max_length=1000)
+    #: 打开网页之前先问用户
+    confirm_open_url: bool = True
+    #: 每天最多打开几个网页、锁几次屏、设几个闹钟
+    max_open_urls_per_day: int = Field(default=10, ge=0, le=100)
+    max_locks_per_day: int = Field(default=3, ge=0, le=20)
+    max_alarms_per_day: int = Field(default=10, ge=0, le=100)
+    #: 闹钟最远设到几天以后
+    max_alarm_days: int = Field(default=30, ge=1, le=365)
+    #: 闹钟响的时候放声音
+    alarm_sound: bool = True
+
+
+class PlainTalkSection(_Section):
+    """去 AI 腔（1.13.0，见 core/plain_talk.py）。按模型开关：models 里没写的模型，国产模型默认开、其他默认关。
+
+    用户在「模型配置」页保存的在 data/plain_talk.json，叠加在这里之上。"""
+
+    #: 「服务/模型」→ 开不开。没写的按 is_domestic 定
+    models: dict[str, bool] = Field(default_factory=dict)
+    #: 毛病的分数到多少就让她重说一次（冒号 1 分、破折号 1.5 分、「不是…是…」2 分……）
+    threshold: float = Field(default=3.0, ge=0.5, le=50.0)
+    #: 超过门槛时让她重说一次（多一次调用）。关掉就只靠提示词
+    redo: bool = True
+    #: 显示之前把破折号换成逗号（只改标点）
+    fix_punctuation: bool = False
+
+
+class MotionSection(_Section):
+    """运动感知（P18，1.14.0，见 body/sensation.py 和 body/terminal/touch.py）。
+
+    用户在「设置」→「运动感知」里保存的在 data/motion.json，叠加在这里之上。"""
+
+    #: 总开关：关掉就不算体感、不告诉她身上的感觉、按住也不叫醒她（原来的挪、晃、缩放、连点照旧）
+    enabled: bool = True
+    #: 甩出去会滑：快速拖动后松手，窗口顺着往前滑一段、减速停下
+    glide: bool = True
+    #: 拖着有分量：拖动时窗口稍微落后于鼠标（Windows）
+    heavy_drag: bool = True
+    #: 按住的地方发光
+    glow: bool = True
+    #: 拖到一半就叫醒她一次（多花调用）
+    wake_mid_drag: bool = False
+    #: 按住多久（秒）、松开时告诉她「被按住了」
+    long_press_seconds: float = Field(default=1.5, ge=0.5, le=30.0)
+    #: 拖了多久（秒）算「拖到一半」
+    mid_drag_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
+    #: 被按的地方压感减半要几秒
+    pressure_half_life: float = Field(default=20.0, ge=2.0, le=600.0)
+    #: 被晃的晕减半要几秒
+    dizzy_half_life: float = Field(default=40.0, ge=2.0, le=600.0)
+    #: 甩出去最多滑多远（像素）
+    glide_max_px: int = Field(default=400, ge=0, le=2000)
+    #: 拖着的分量：0 跟手，越大越沉（最多 0.8）
+    drag_weight: float = Field(default=0.35, ge=0.0, le=0.8)
+
+
 class AppConfig(_Section):
     """config/app.toml"""
 
@@ -348,6 +425,9 @@ class AppConfig(_Section):
     environment: EnvironmentSection = EnvironmentSection()
     web: WebSection = WebSection()
     learning: LearningSection = LearningSection()
+    computer: ComputerSection = ComputerSection()
+    plain_talk: PlainTalkSection = PlainTalkSection()
+    motion: MotionSection = MotionSection()
     logging: LoggingSection = LoggingSection()
     paths: PathsSection = PathsSection()
 
@@ -382,12 +462,18 @@ MODEL_ROLES: tuple[ModelRole, ...] = (
         "不选就只按字面找。换了模型，以前算的要在后台重新算一遍。",
     ),
     ModelRole(
-        "web", "网页摘录", "chat", True,
-        "她读网页时，先由它在没有任何动作可用的情况下按她的目的摘录网页内容，她只看到摘录。不选就用对话的模型。",
+        "web", "网页和文件摘录", "chat", True,
+        "她读网页、读工作区里的文字文件（PDF、Word、PPT、电子书、纯文本）时，先由它在没有任何动作可用的情况下"
+        "按她的目的摘录内容，她只看到摘录。不选就用对话的模型。",
     ),
     ModelRole(
         "learning", "自主学习", "chat", True,
         "她自己学东西时：想好搜什么、挑读哪几个网页、写读书笔记和看法。不选就用对话的模型。",
+    ),
+    ModelRole(
+        "vision", "看图", "chat", True,
+        "她看工作区里的图片和视频（抽几帧）时，由它在没有任何动作可用的情况下描述画面，她只看到描述。"
+        "要选一个能看图的模型；不选就看不了图片和视频（对话的模型不一定能看图）。",
     ),
 )
 MODEL_ROLE_KEYS = tuple(role.key for role in MODEL_ROLES)
@@ -492,8 +578,9 @@ class LimitsSection(_Section):
     """动作的数值限制。这里的上下界是硬性边界，配置文件也不能突破。"""
 
     #: 窗口内容区域的最大尺寸（像素）。实际还会受屏幕可用区域限制。
-    max_window_width: int = Field(default=1600, ge=240, le=7680)
-    max_window_height: int = Field(default=1200, ge=140, le=4320)
+    #: 1.12.4 起默认不另外限制（只受屏幕限制）：以前默认 1600×1200，宽屏上她放大窗口时右边空出一条。
+    max_window_width: int = Field(default=7680, ge=240, le=7680)
+    max_window_height: int = Field(default=4320, ge=140, le=4320)
     #: 角色文字字号的范围（pt）
     min_font_size: int = Field(default=8, ge=6, le=96)
     max_font_size: int = Field(default=72, ge=6, le=96)
@@ -522,6 +609,15 @@ class LimitsSection(_Section):
     #: 她弹出来挡屏幕（pop_out）：每小时最多几次（0 = 不让她这样做），一次最多挡几秒
     max_pop_outs_per_hour: int = Field(default=3, ge=0, le=30)
     max_pop_out_seconds: float = Field(default=30.0, ge=3.0, le=120.0)
+    #: 她不填秒数、一直挡着（等她自己 pop_back）时，最长多少分钟后程序替她放回去（1.12.7）
+    max_pop_out_minutes: float = Field(default=30.0, ge=1.0, le=240.0)
+    #: 她自己改窗口置顶（pin_window）：每小时最多改几次（0 = 不让她改）
+    max_pins_per_hour: int = Field(default=6, ge=0, le=30)
+    #: 用户亲手改了置顶之后，过多少秒她就可以改回去（和用户倔一下，1.12.6）
+    pin_retry_after_user_seconds: int = Field(default=60, ge=0, le=3600)
+    #: 她改的被用户连着改回去这么多次之后，pin_wait_after_user_minutes 分钟里不能再改回去（0 分钟 = 不用等）
+    pin_times_before_wait: int = Field(default=3, ge=1, le=10)
+    pin_wait_after_user_minutes: int = Field(default=30, ge=0, le=1440)
 
     @model_validator(mode="after")
     def _font_range_is_ordered(self) -> "LimitsSection":

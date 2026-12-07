@@ -38,9 +38,15 @@ class Turn:
     provider: str = ""
     #: 这一轮一共向模型发了几次请求（包括重试和改正）
     attempts: int = 0
+    #: 开始执行动作时她的字号和文字颜色（聊天记录照着显示，1.12.8）。不给模型看
+    style: tuple[int, str] | None = None
+    #: 去 AI 腔查出来的（1.13.0）：score、findings、redone，重说过的还有 score_after、used
+    plain_talk: dict | None = None
     #: 这一轮各次请求合计的 token 用量（后端没有提供时为 0）
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    #: 其中命中服务商缓存的输入 token（1.12.5）
+    cached_tokens: int = 0
     #: 这一轮是否已经结束（动作执行完，或者已经确定失败）
     finished: bool = False
 

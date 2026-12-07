@@ -381,8 +381,19 @@ def test_memory_page(make_app, tmp_path, wait_until):
     assert store.get_memory(first)["status"] == "active"
 
     page.task_table.selectRow(0)
+    assert page.done_button.isEnabled() and not page.reopen_button.isEnabled()
+    assert page.task_table.item(0, 4).text() == "还没做"
     page.done_button.click()
-    assert store.open_tasks() == [] and page.task_table.rowCount() == 0
+    # 做完了：不再算没做完，但还留在表里、划掉，写明是谁什么时候标的
+    assert store.open_tasks() == [] and page.task_table.rowCount() == 1
+    assert page.task_table.item(0, 1).font().strikeOut() and page.task_table.item(0, 4).text().startswith("做完了（")
+    assert page.task_table.item(0, 4).text().endswith("你标的）")
+    assert not page.done_button.isEnabled() and page.reopen_button.isEnabled()
+    page.reopen_button.click()  # 标错了，改回来
+    assert len(store.open_tasks()) == 1 and not page.task_table.item(0, 1).font().strikeOut()
+    page.task_table.selectRow(0)
+    page.done_button.click()
+    assert page.task_table.minimumHeight() >= page.task_table.fontMetrics().height() * 7
 
     # 测试后端：整理不了，说明原因
     page.extract_button.click()
@@ -608,3 +619,27 @@ def test_memory_page_exports(make_app, tmp_path):
     page.export_button.click()
     assert "交流记录" in page.message.text()
     assert json.loads((tmp_path / "导出" / "全部.json").read_text(encoding="utf-8"))["memories"][0]["content"] == "[测试] 要导出的一条"
+
+
+def test_finished_tasks_stay_crossed_out_for_a_while(make_app, tmp_path):
+    import time as _time
+
+    app = make_app(make_settings(tmp_path, permissions=WITH_MEMORY))
+    store = app.memory_store
+    source = store.record_event("user_message")
+    mine = store.add_task("[测试] 她自己做完的", source_event_id=source, origin="remember").memory_id
+    old = store.add_task("[测试] 很久以前做完的", source_event_id=source, origin="remember").memory_id
+    store.add_task("[测试] 还没做的", source_event_id=source, origin="remember")
+    store.finish_task(mine, "done", "[测试] 已经提醒过了")
+    store.finish_task(old, "dropped", "[测试] 不用了")
+    store.conn.execute("UPDATE pending_tasks SET updated_at = ? WHERE id = ?", (_time.time() - 31 * 86400, old))
+    app.open_settings()
+    page = app.memory_page
+    page.refresh()
+    texts = [page.task_table.item(row, 1).text() for row in range(page.task_table.rowCount())]
+    assert texts == ["[测试] 还没做的", "[测试] 她自己做完的"]  # 没做完的在前；30 天前的不显示
+    assert page.task_table.item(1, 4).text().endswith("她标的）") and page.task_table.item(1, 1).font().strikeOut()
+    page.task_table.selectRow(1)
+    viewer = page.view_selected_task()
+    assert "她写的：[测试] 已经提醒过了" in viewer.text.toPlainText()
+    viewer.close()

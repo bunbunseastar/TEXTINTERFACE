@@ -136,6 +136,26 @@ def test_display_does_not_jump_while_reading_history(display, qapp):
     assert bar.value() == bar.maximum()
 
 
+def test_display_stays_at_bottom_when_resized(display, qapp):
+    """1.12.1：窗口调整大小之后，原来停在最底下的仍旧停在最底下；往上翻着看的不动。"""
+    display.resize(300, 200)
+    display.show()
+    for index in range(80):
+        display.append_text(f"第 {index} 行，写长一点让它换行，换行之后的行数跟着宽度变\n")
+    qapp.processEvents()
+    bar = display.verticalScrollBar()
+    assert bar.value() == bar.maximum() > 0
+    for size in ((200, 150), (500, 400), (260, 120)):
+        display.resize(*size)
+        qapp.processEvents()
+        assert bar.value() == bar.maximum(), size
+
+    bar.setValue(10)  # 往上翻着看
+    display.resize(220, 160)
+    qapp.processEvents()
+    assert bar.value() != bar.maximum()
+
+
 def test_display_limits_history(qapp):
     display = TerminalDisplay(AppearanceSection(history_max_lines=100))
     for index in range(500):
@@ -435,6 +455,7 @@ def test_context_menu_actions(window, qapp, wait_until):
 
     actions["窗口置顶"].trigger()
     assert wait_until(lambda: window.is_always_on_top)
+    assert window.user_pin_choice is not None and window.user_pin_choice[0] is True  # 右键菜单里改的算用户的
 
     actions["暂停"].trigger()
     assert requests == [True]

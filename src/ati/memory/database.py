@@ -374,6 +374,35 @@ def _v9(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _v10(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 操控电脑（P17）的每一次：看文件夹、读文件、锁屏、设闹钟、打开网页、下载 ffmpeg（包括被拦下、没做成的）。
+        -- kind：list 看文件夹 / read 读文件 / lock 锁屏 / alarm 闹钟（设、响、取消）/ open_url 打开网页 / ffmpeg 下载 ffmpeg。
+        -- status：ok 做成了 / blocked 规则拦下 / declined 用户没同意 / failed 没做成 / budget 今天的次数用完了。
+        -- counted：算不算今天用掉的次数。
+        CREATE TABLE computer_log (
+            id INTEGER PRIMARY KEY, at REAL NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('list','read','lock','alarm','open_url','ffmpeg')),
+            target TEXT NOT NULL, purpose TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL CHECK(status IN ('ok','blocked','declined','failed','budget')),
+            detail TEXT NOT NULL DEFAULT '', counted INTEGER NOT NULL DEFAULT 0,
+            event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
+        );
+        CREATE INDEX computer_log_at ON computer_log(at);
+        -- 她设的闹钟。status：pending 还没到 / rang 响过了 / missed 到的时候程序没开着 / cancelled 取消了。
+        -- task_id：同时记进她的事项（pending_tasks）的那一条。
+        CREATE TABLE alarms (
+            id INTEGER PRIMARY KEY, created_at REAL NOT NULL, ring_at REAL NOT NULL,
+            note TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','rang','missed','cancelled')),
+            done_at REAL, by TEXT NOT NULL DEFAULT '',
+            task_id INTEGER REFERENCES pending_tasks(id) ON DELETE SET NULL,
+            event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
+        );
+        CREATE INDEX alarms_pending ON alarms(status, ring_at);
+    """)
+
+
 #: 全部迁移，按版本从小到大。只能在末尾追加，不能修改已经发布的迁移。
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "第一版：事件、消息、动作、记忆、事项、状态", _v1),
@@ -385,6 +414,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(7, "情绪：心情、精力、无聊的每一次变化", _v7),
     Migration(8, "情绪：九种情绪的每一次变化", _v8),
     Migration(9, "她想要的东西和收到的文件", _v9),
+    Migration(10, "操控电脑的记录和闹钟", _v10),
 )
 
 

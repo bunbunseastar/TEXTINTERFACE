@@ -62,17 +62,17 @@ def test_model_config_is_a_page_of_the_settings_window(make_app, tmp_path):
 
     app.open_settings()
     tabs = app.settings_window.tabs
-    assert app.settings_window.page_titles() == ["模型配置", "自主活动", "人设", "提示词", "记忆", "聊天记录", "她的变化", "上网", "她在学什么", "她的情绪", "她想要的", "能力", "运行状态", "启动与退出"]
+    assert app.settings_window.page_titles() == ["模型配置", "自主活动", "人设", "提示词", "记忆", "聊天记录", "她的变化", "上网", "她在学什么", "她的情绪", "运动感知", "她想要的", "电脑", "能力", "运行状态", "对话长度", "启动与退出"]
     assert tabs.currentIndex() == 0
 
     app.open_dev_panel()  # 开发者模式：「动作测试」加在最前面
-    assert app.settings_window.page_titles() == [ACTION_PAGE_TITLE, "模型配置", "自主活动", "人设", "提示词", "记忆", "聊天记录", "她的变化", "上网", "她在学什么", "她的情绪", "她想要的", "能力", "运行状态", "启动与退出"]
+    assert app.settings_window.page_titles() == [ACTION_PAGE_TITLE, "模型配置", "自主活动", "人设", "提示词", "记忆", "聊天记录", "她的变化", "上网", "她在学什么", "她的情绪", "运动感知", "她想要的", "电脑", "能力", "运行状态", "对话长度", "启动与退出"]
     assert app.settings_window.current_page() is app.action_page
 
     app.open_model_config()
     assert app.settings_window.current_page() is app.model_page and app.settings_window.isVisible()
     app.open_model_config()  # 重复打开不会再加一页
-    assert tabs.count() == 15  # P12 加了「上网」，P13 加了「她在学什么」，P15 加了「她的情绪」，P16 加了「她想要的」
+    assert tabs.count() == 18  # P18 加了「运动感知」；1.12.5 加了「对话长度」；P17 加了「电脑」；P12 加了「上网」，P13 加了「她在学什么」，P15 加了「她的情绪」，P16 加了「她想要的」
     assert "对话现在使用：mock" in app.model_page.current_label.text()
 
 

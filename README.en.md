@@ -4,7 +4,7 @@
 
 An AI character who lives in a text window on your desktop. She has a persistent memory, wakes up on her own when you are quiet, expresses herself through her window (typing, font size and colour, moving and resizing the window, drawing small pictures) and may also choose to stay silent. Not a desktop pet, and not a chatbot.
 
-**Current version: 1.9.2 (first public release).** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
+**Current version: 1.14.2.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
 
 ## What she can do
 
@@ -15,6 +15,10 @@ An AI character who lives in a text window on your desktop. She has a persistent
 - **Emotions**: mood, energy and boredom computed from events and the time of day; she can also state her own feeling. With the capability enabled she sees her state with every decision; the settings show a daily curve and every change with its cause. Nine basic feelings and their combinations are shown as a radar chart. Ideas from [dsh-emotion](https://github.com/Fyue7/dsh-emotion) and [dsh-emotion-state](https://github.com/zxl176463834/dsh-emotion-state).
 - **Read-only web and self-directed learning**: search with a service you choose and read web pages. A page is first summarised by a separate model call that has no actions at all; she only sees the summary. She keeps a list of things she wants to know and decides by herself when to study one in the background, writing notes (with sources) and her own opinion into memory.
 - **Body language and wishes**: she can pop out in front of your screen (without taking your keyboard, limited per hour, never during do-not-disturb), wiggle, or shout a line in huge letters; when she is bored or happy the program tells her the usual tendencies (never lines). She can ask you for something; dropping a file into that wish's workspace folder gives it to her.
+- **Motion sense**: pressing, dragging and shaking the window leave sensations that build up where you press, spread and fade; long presses wake her; flung windows glide. She reads it as words, never numbers.
+- **Plain talk**: a per-model switch against stilted AI-style phrasing: a prompt plus a checker that asks her to rephrase once; the program never rewrites her words.
+- **Computer use (when you grant it)**: read workspace files (PDF, Office, images, video …), set alarms, open a web page for you, lock the screen.
+- **Context length**: old conversation is summarised to save tokens and still carries over between runs.
 - **You are in control**: capabilities are unlocked by level and individually; `permissions.toml` is the hard ceiling; daily limits for model calls, searches and study sessions; everything is in the Settings window.
 
 ## Getting started

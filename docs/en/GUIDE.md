@@ -16,6 +16,7 @@ This guide covers everything you need to install, configure and live with ATI. T
 - [Self-directed learning](#self-directed-learning)
 - [Emotions](#emotions)
 - [Body language and wishes](#body-language-and-wishes)
+- [Newer features (1.12–1.14)](#newer-features-112114)
 - [Safety model](#safety-model)
 - [Your data](#your-data)
 - [Development](#development)
@@ -171,7 +172,17 @@ Since 1.11.0 the window can also be used playfully:
 
 Whether and when to do any of this is her decision. The program tells her, as tendencies and never as lines, what people often feel like doing in her current state (bored: make some noise, enlarge the window, pop out; happy: draw, brighter colours …). These come from the built-in prompt 「情绪倾向」 (tendencies), which you can edit in 「设置」→「提示词」, and are attached only when she is actually in that state.
 
-**Wishes** (`want`): she can ask you for something. It goes into 「设置」→「她想要的」 (Settings → Her wishes) and gets a folder `workspace\<persona>\收到的\<number> <item>` in the data folder. Put a file into that folder to give it to her: the program notices (also after a restart), wakes her and tells her the file name, type and size. To refuse, select the wish and click 「不给…」 (decline), optionally with a reason; she is told as well. She cannot open files yet; reading the workspace comes in a later version.
+**Wishes** (`want`): she can ask you for something. It goes into 「设置」→「她想要的」 (Settings → Her wishes) and gets a folder `workspace\<persona>\收到的\<number> <item>` in the data folder. Put a file into that folder to give it to her: the program notices (also after a restart), wakes her and tells her the file name, type and size. To refuse, select the wish and click 「不给…」 (decline), optionally with a reason; she is told as well. Since 1.12.0 she can open what you give her with `read_file` once you grant the L7 computer capability.
+
+## Newer features (1.12–1.14)
+
+- **Computer use (L7, 1.12.0)**: read files in the workspace (text, PDF, Word, PowerPoint, EPUB, images, video via ffmpeg), set alarms, open a URL in your default browser (asks you first by default), lock the screen (Windows). File contents go through a separate model call with no actions available, as with web pages; images need a vision model chosen for 「看图」 (vision) in the model settings. Every use is logged and limited per day. Settings → 「电脑」.
+- **She can pin her own window** (`pin_window`, L3). If you unpin it three times in a row she cannot pin it again for 30 minutes, and it upsets her.
+- **Pop-outs can stay** until she decides to go back (`pop_back`); the program puts the window back after 30 minutes at the latest.
+- **Context length (1.12.5)**: when the verbatim history reaches 「原文最多几轮」 (default 20 turns), the oldest half is summarised in the background by the memory model; the summary is kept across restarts. History moves in batches so that provider prefix caches (e.g. DeepSeek) hit. Settings → 「对话长度」 shows estimated tokens, the last real cache hit and the summary.
+- **Plain talk (1.13.0)**: a per-model switch at the bottom of the model settings page (on by default for Chinese domestic models). When on, a built-in prompt 「说话的样子」 describes how people actually text, and a checker scores her reply for colons, dashes, "not X but Y", stage directions in brackets, parallelism, couplets, punchlines, written or customer-service wording, narrating her own actions and over-long answers. Above the threshold she is told what was found and asked to rephrase once; the less stilted attempt is shown. Her words are never rewritten by the program.
+- **Motion sense (1.14)**: pressing, dragging, shaking and flinging the window leave sensations that build up, spread to neighbouring parts and fade over time. Pressure builds exactly where you press. She reads them as plain words in 「你身上的感觉」 (what your body feels), never as coordinates or numbers. Holding a spot for 1.5 s and letting go wakes her. Flinging the window by its title bar makes it glide with inertia; on Windows the window can lag slightly behind the mouse ("weight"); pressed spots glow. Title bar, border and corner presses are only readable on Windows. Settings → 「运动感知」; try the feel with `tools/motion_probe.py` (no model calls).
+- **HTTPS** uses the operating system's certificate verification (`truststore`).
 
 ## Safety model
 

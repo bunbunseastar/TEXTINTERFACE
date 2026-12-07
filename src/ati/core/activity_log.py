@@ -43,6 +43,9 @@ def turn_record(turn: Turn) -> dict[str, Any]:
     record["provider"] = turn.provider
     record["attempts"] = turn.attempts
     record["prompt_tokens"] = turn.prompt_tokens
+    record["cached_tokens"] = getattr(turn, "cached_tokens", 0)
+    if getattr(turn, "plain_talk", None):
+        record["plain_talk"] = turn.plain_talk
     record["completion_tokens"] = turn.completion_tokens
     actions = []
     if decision is not None:

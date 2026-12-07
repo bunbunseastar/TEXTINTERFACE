@@ -36,7 +36,7 @@ class TerminalBody(Body):
 
     def __init__(self, config: AppConfig, icon: QIcon | None = None) -> None:
         self.signals = BodySignals()
-        self.window = TerminalWindow(config.window, config.appearance, icon)
+        self.window = TerminalWindow(config.window, config.appearance, icon, motion=config.motion)
         self.engine = TypingEngine(config.typing.chars_per_second, parent=self.window)
         self._controller = TerminalWindowController(self.window, config.window.animation_ms)
 
@@ -59,6 +59,9 @@ class TerminalBody(Body):
     @property
     def window_controller(self) -> WindowController:
         return self._controller
+
+    def describe_feel(self) -> str:
+        return self.window.touch.describe_for_model()
 
     @property
     def interaction(self) -> InteractionSurface:

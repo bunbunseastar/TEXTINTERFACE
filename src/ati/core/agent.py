@@ -39,6 +39,7 @@ from ati.core.context import ContextBuilder
 from ati.core.conversation import Conversation, Turn
 from ati.core.events import EVENT_DESCRIPTIONS, OBSERVED_EVENTS, USER_MESSAGE, Event, primary_type
 from ati.core.model_runner import ModelRunner
+from ati.core.plain_talk import REDO_TEXT as PLAIN_TALK_REDO, PlainTalkGuard
 from ati.core.protocol import ModelDecision, ModelOutputError, parse_model_output, validate_actions
 from ati.llm.base import LLMMessage, LLMProviderError, LLMRequest, LLMResponse
 from ati.settings.manager import AgentSection
@@ -133,6 +134,7 @@ class Agent(QObject):
         autonomy_gate: Callable[[], str | None] | None = None,
         observations: Callable[[], list[Event]] | None = None,
         prepare: Callable[[tuple[str, ...], list[Turn], Callable[[], None]], None] | None = None,
+        plain_talk: PlainTalkGuard | None = None,
         parent: QObject | None = None,
     ) -> None:
         """autonomy_gate：自主唤醒发出请求前调用，返回不能调用的原因（可以时返回 None）。
@@ -154,6 +156,10 @@ class Agent(QObject):
         self._clock = clock
         self._autonomy_gate = autonomy_gate
         self._observations = observations
+        #: 去 AI 腔（1.13.0）：她的话显示之前查一遍，毛病多就让她重说一次
+        self._plain_talk = plain_talk
+        #: 这一轮第一次的决定（让她重说的时候留着）：(决定, 分数, 回应)
+        self._first_try: tuple[ModelDecision, float, LLMResponse] | None = None
 
         self._state = STATE_IDLE
         self._closed = False
@@ -449,6 +455,7 @@ class Agent(QObject):
             turn = self._conversation.begin(primary_type(events), (), tuple(describe_event(e) for e in events))
         self._turn = turn
         self._attempts = 0
+        self._first_try = None
         self._batch_id = None
         observation = build_observation(self._body, self._executor.permissions)
         self._base_request = self._builder.build(turn, history, observation)
@@ -569,9 +576,13 @@ class Agent(QObject):
         if autonomous and self._autonomy_gate is not None:
             reason = self._autonomy_gate()
             if reason is not None:
+                if self._use_first_try(turn, f"不能再调用（{reason}）"):
+                    return
                 self._fail_turn(f"{FAILURE_AUTONOMY_BLOCKED}：{reason}", None)
                 return
         if not self._consume_call_budget():
+            if self._use_first_try(turn, "调用次数用完了"):
+                return
             self._fail_turn(FAILURE_CALL_LIMIT, None if autonomous else CALL_LIMIT_NOTICE)
             return
         self._attempts += 1
@@ -603,6 +614,7 @@ class Agent(QObject):
         if response.usage is not None:
             turn.prompt_tokens += response.usage.prompt_tokens or 0
             turn.completion_tokens += response.usage.completion_tokens or 0
+            turn.cached_tokens += response.usage.cached_tokens or 0
 
         decision: ModelDecision | None = None
         try:
@@ -616,6 +628,8 @@ class Agent(QObject):
         log.debug("第 %d 轮：模型原始输出：%s", turn.number, response.text)
         self.model_output.emit(turn, response.text, "；".join(problems))
 
+        if problems and self._use_first_try(turn, "无法执行：" + "；".join(problems)):
+            return
         if problems:
             log.warning("第 %d 轮：模型的输出无法执行：%s", turn.number, "；".join(problems))
             if self._attempts < self.max_attempts:
@@ -625,23 +639,92 @@ class Agent(QObject):
             return
 
         assert decision is not None
+        if self._plain_talk is not None:
+            chosen = self._review_plain_talk(turn, decision, response)
+            if chosen is None:
+                return  # 让她重说了，等回应
+            decision, response = chosen
+        self._accept(turn, decision, response)
+
+    def _review_plain_talk(
+        self, turn: Turn, decision: ModelDecision, response: LLMResponse
+    ) -> tuple[ModelDecision, LLMResponse] | None:
+        """去 AI 腔：查一遍。毛病多、还没重说过：让她重说（返回 None）；重说过了：两次里取毛病少的。"""
+        assert self._plain_talk is not None
+        review = self._plain_talk.review(decision.actions, "\n".join(turn.texts))
+        if review is None:
+            return decision, response
+        score, findings = review
+        first = self._first_try
+        if first is None:
+            turn.plain_talk = {"score": score, "findings": [item.text for item in findings], "redone": False}
+            if findings and self._plain_talk.needs_redo(score):
+                self._first_try = (decision, score, response)
+                turn.plain_talk["redone"] = True
+                log.info("第 %d 轮：话里的 AI 腔 %.1f 分（%s），让她重说一次",
+                         turn.number, score, "；".join(item.text for item in findings))
+                self._send(self._plain_talk_request(response.text, findings))
+                return None
+            return decision, response
+        self._first_try = None
+        turn.plain_talk = {**(turn.plain_talk or {}), "score_after": score,
+                           "findings_after": [item.text for item in findings]}
+        if first[1] < score:
+            log.info("第 %d 轮：重说的那次 %.1f 分，比第一次（%.1f 分）还多，用第一次的", turn.number, score, first[1])
+            turn.plain_talk["used"] = "first"
+            return first[0], first[2]
+        log.info("第 %d 轮：重说之后 %.1f 分（第一次 %.1f 分）", turn.number, score, first[1])
+        turn.plain_talk["used"] = "second"
+        return decision, response
+
+    def _use_first_try(self, turn: Turn, why: str) -> bool:
+        """让她重说的那次发不出去或没成：用第一次的。没有在等重说就返回 False。"""
+        if self._first_try is None:
+            return False
+        log.warning("第 %d 轮：重说的那次没成（%s），用第一次的", turn.number, why)
+        decision, _score, response = self._first_try
+        self._first_try = None
+        if turn.plain_talk is not None:
+            turn.plain_talk["used"] = "first"
+        self._accept(turn, decision, response)
+        return True
+
+    def _plain_talk_request(self, raw_output: str, findings) -> LLMRequest:
+        assert self._base_request is not None
+        note = PLAIN_TALK_REDO.format(findings="\n".join(f"- {item.text}" for item in findings))
+        messages = list(self._base_request.messages)
+        messages.append(LLMMessage(role="assistant", content=raw_output.strip()[:MAX_ECHOED_OUTPUT_CHARS]))
+        messages.append(LLMMessage(role="user", content=note))
+        return self._base_request.model_copy(update={"messages": messages})
+
+    def _accept(self, turn: Turn, decision: ModelDecision, response: LLMResponse) -> None:
+        if self._plain_talk is not None:
+            polished = self._plain_talk.polish(decision.actions)
+            if polished != decision.actions:
+                decision = decision.model_copy(update={"actions": polished})
         if self._is_autonomous(turn):
             self._autonomous_errors_shown.clear()
         turn.decision = decision
         turn.provider = f"{response.provider}/{response.model}"
         usage = response.usage
         log.info(
-            "第 %d 轮：模型决定执行 %d 个动作%s（输入 %d / 输出 %d tokens）",
+            "第 %d 轮：模型决定执行 %d 个动作%s（输入 %d / 输出 %d tokens，输入里缓存命中 %d）",
             turn.number,
             len(decision.actions),
             "：" + "、".join(_action_name(item) for item in decision.actions) if decision.actions else "（保持沉默）",
             usage.prompt_tokens if usage else 0,
             usage.completion_tokens if usage else 0,
+            usage.cached_tokens if usage else 0,
         )
         if decision.is_silent:
             self._finish_turn()
             return
         self._set_state(STATE_ACTING)
+        try:
+            state = self._body.observe()
+            turn.style = (state.font_size, state.text_color)
+        except Exception:  # noqa: BLE001 - 只是聊天记录的样子，读不到就算了
+            turn.style = None
         self._batch_id = self._executor.submit(decision.actions)
 
     def _correction_request(self, raw_output: str, problems: list[str]) -> LLMRequest:
@@ -664,6 +747,8 @@ class Agent(QObject):
         if request_id != self._request_id or turn is None:
             return
         self._request_id = None
+        if self._use_first_try(turn, f"请求失败：{error}"):
+            return
         will_retry = error.retryable and self._attempts < self.max_attempts
         log.warning(
             "第 %d 轮：模型请求失败（第 %d/%d 次，%s）：%s",

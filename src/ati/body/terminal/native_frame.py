@@ -83,10 +83,11 @@ _SWP_NOMOVE = 0x0002
 _SWP_NOACTIVATE = 0x0010
 
 
-def bring_to_front_without_activating(window_id: int) -> bool:
+def bring_to_front_without_activating(window_id: int, *, keep_on_top: bool = False) -> bool:
     """把窗口放到其他普通窗口的最上面，但不把它变成当前窗口（用户正在打字的地方不变）。
 
-    先临时设为置顶再取消：取消置顶的窗口会停在普通窗口的最上面。返回是否交给了系统处理。
+    先临时设为置顶再取消：取消置顶的窗口会停在普通窗口的最上面。窗口本来就置顶着（keep_on_top）时
+    不取消，否则会把置顶弄丢。返回是否交给了系统处理。
     """
     if sys.platform != "win32":
         return False
@@ -95,7 +96,8 @@ def bring_to_front_without_activating(window_id: int) -> bool:
         hwnd = ctypes.c_void_p(int(window_id))
         flags = _SWP_NOSIZE | _SWP_NOMOVE | _SWP_NOACTIVATE
         user32.SetWindowPos(hwnd, ctypes.c_void_p(_HWND_TOPMOST), 0, 0, 0, 0, flags)
-        user32.SetWindowPos(hwnd, ctypes.c_void_p(_HWND_NOTOPMOST), 0, 0, 0, 0, flags)
+        if not keep_on_top:
+            user32.SetWindowPos(hwnd, ctypes.c_void_p(_HWND_NOTOPMOST), 0, 0, 0, 0, flags)
     except (AttributeError, OSError):
         return False
     return True

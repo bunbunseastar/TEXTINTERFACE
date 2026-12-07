@@ -35,6 +35,12 @@ WINDOW_MOVED = "window_moved"
 WINDOW_SHAKEN = "window_shaken"
 #: 用户在窗口上连着点了好几下
 WINDOW_CLICKED = "window_clicked"
+#: 用户亲手改了窗口置顶（只记下，下一次事件时一并告诉角色）
+WINDOW_PINNED = "window_pinned"
+#: 用户按住窗口的某处好一会儿才松开（P18）
+WINDOW_PRESSED = "window_pressed"
+#: 用户拖着窗口走了好一会儿还没松手（P18，「拖到一半就感觉到」开着才有）
+WINDOW_DRAGGING = "window_dragging"
 #: 电脑前从「没有人」变成「有人」（只在开放了 get_idle_state 能力时产生）
 USER_RETURNED = "user_returned"
 #: 到了她记着的某件事的日子（P10，前瞻记忆）
@@ -43,6 +49,8 @@ TASK_DUE = "task_due"
 LEARNING_FINISHED = "learning_finished"
 #: 她想要的东西有了回音（P16）：用户放进了工作区，或者说不给；也包括「收到的」文件夹里多了别的文件
 WISH_ANSWERED = "wish_answered"
+#: 她定的闹钟响了，或者到的时候程序没开着、错过了（P17）
+ALARM_RANG = "alarm_rang"
 #: 用户给角色开放了新的能力
 CAPABILITY_UNLOCKED = "capability_unlocked"
 #: 用户收回了角色的能力
@@ -61,28 +69,33 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     WINDOW_MOVED: "用户把窗口挪了个地方。",
     WINDOW_SHAKEN: "用户拖着窗口来回晃。",
     WINDOW_CLICKED: "用户在窗口上连着点了好几下。",
+    WINDOW_PINNED: "用户改了窗口置顶。",
+    WINDOW_PRESSED: "用户按住了窗口的某处好一会儿。",
+    WINDOW_DRAGGING: "用户正拖着你的窗口走，还没松手。",
     USER_RETURNED: "电脑前好像有人回来了。",
     TASK_DUE: "到了你记着的某件事的日子。说不说、什么时候说、说什么，由你决定。",
     LEARNING_FINISHED: "你在后台的一次学习结束了。学到的东西已经记进长期记忆；要不要说、什么时候说，由你决定。",
     WISH_ANSWERED: "你想要的东西有了回音。",
+    ALARM_RANG: "你定的闹钟到时间了。说不说、说什么，由你决定。",
     CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
     APP_SHUTDOWN: "程序准备退出。",
 }
 
 #: 由用户操作窗口引起的事件
-WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WINDOW_MOVED, WINDOW_SHAKEN, WINDOW_CLICKED})
+WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WINDOW_MOVED, WINDOW_SHAKEN, WINDOW_CLICKED, WINDOW_PINNED, WINDOW_PRESSED, WINDOW_DRAGGING})
 #: 周围发生的、要告诉角色的事：等一会儿合并成一次唤醒；赶上用户消息时一并告诉她
 OBSERVED_EVENTS = WINDOW_EVENTS | {
-    USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED,
+    USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED, ALARM_RANG,
 }
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
-QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED})
+QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED})
 #: 只记录、不唤醒角色的事件
 RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
 #: 多个事件合并成一次唤醒时，用哪一个作为这次唤醒的类型（排在前面的优先）
 WAKE_PRIORITY = (
     APP_STARTED,
+    ALARM_RANG,
     TASK_DUE,
     LEARNING_FINISHED,
     WISH_ANSWERED,
@@ -90,7 +103,9 @@ WAKE_PRIORITY = (
     WINDOW_RESTORED,
     WINDOW_MINIMIZED,
     WINDOW_SHAKEN,
+    WINDOW_DRAGGING,
     WINDOW_CLICKED,
+    WINDOW_PRESSED,
     WINDOW_RESIZED,
     USER_RETURNED,
     CAPABILITY_REVOKED,
