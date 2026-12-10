@@ -51,7 +51,6 @@ import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -193,10 +192,10 @@ class CameraActivity : Activity() {
             textButton(getString(R.string.camera_interval_more), 13f) { stepInterval(1) },
         ))
         content.addView(spacer(6))
-        intervalInput = inputBox("${WatchRules.MIN_INTERVAL_SECONDS}–${WatchRules.MAX_INTERVAL_SECONDS}").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
+        intervalInput = inputBox(getString(R.string.camera_interval_hint)).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             imeOptions = EditorInfo.IME_ACTION_DONE
-            setText(secondsText(app.prefs.watchRules.intervalSeconds))
+            setText(WatchRules.seconds(app.prefs.watchRules.intervalTenths))
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_DONE) {
                     applyTypedInterval()
@@ -210,7 +209,7 @@ class CameraActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(
-                textLine(getString(R.string.camera_interval_type, WatchRules.MIN_INTERVAL_SECONDS, WatchRules.MAX_INTERVAL_SECONDS), 13f, R.color.ati_dim),
+                textLine(getString(R.string.camera_interval_type), 13f, R.color.ati_dim),
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f),
             )
             addView(intervalInput, LinearLayout.LayoutParams(dp(96), WRAP_CONTENT))
@@ -256,7 +255,7 @@ class CameraActivity : Activity() {
         visionLine.setTextColor(getColor(if (choice == null) R.color.ati_warn else R.color.ati_dim))
         val rules = app.prefs.watchRules
         val used = app.prefs.glancesOn(today())
-        intervalLine.text = getString(R.string.camera_interval_line, rules.intervalSeconds)
+        intervalLine.text = getString(R.string.camera_interval_line, WatchRules.seconds(rules.intervalTenths))
         dailyLine.text = getString(R.string.camera_daily_line, rules.dailyLimit, used)
         maxLine.text = getString(R.string.camera_max_line, rules.maxMinutes)
         skipLine.text = getString(if (rules.skipSimilar) R.string.camera_skip_on else R.string.camera_skip_off)
@@ -287,8 +286,8 @@ class CameraActivity : Activity() {
         }
         app.prefs.watchRules = next
         watch?.rules = next
-        intervalInput.setText(secondsText(next.intervalSeconds))
-        log.info("摄像头的规矩改了：每 ${next.intervalSeconds} 秒，每天 ${next.dailyLimit} 眼，一次 ${next.maxMinutes} 分钟，跳过没变的：${next.skipSimilar}")
+        intervalInput.setText(WatchRules.seconds(next.intervalTenths))
+        log.info("摄像头的规矩改了：每 ${WatchRules.seconds(next.intervalTenths)} 秒，每天 ${next.dailyLimit} 眼，一次 ${next.maxMinutes} 分钟，跳过没变的：${next.skipSimilar}")
         refresh()
     }
 
@@ -297,30 +296,27 @@ class CameraActivity : Activity() {
         val typed = WatchRules.parseInterval(intervalInput.text.toString())
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(intervalInput.windowToken, 0)
         intervalInput.clearFocus()
-        val bad = getString(R.string.camera_interval_bad, WatchRules.MIN_INTERVAL_SECONDS, WatchRules.MAX_INTERVAL_SECONDS)
+        val bad = getString(R.string.camera_interval_bad)
         if (typed == null) {
-            intervalInput.setText(secondsText(app.prefs.watchRules.intervalSeconds))
+            intervalInput.setText(WatchRules.seconds(app.prefs.watchRules.intervalTenths))
             say(bad, R.color.ati_warn)
             return
         }
         // 上一次填错的提示，这次填对了就收掉（别的提示不动）
         if (lastLine.text.toString() == bad) lastLine.text = ""
-        changeRules { it.copy(intervalSeconds = typed) }
+        changeRules { it.copy(intervalTenths = typed) }
     }
-
-    /** 不跟着系统语言换数字的写法：读回来时要原样认得 */
-    private fun secondsText(seconds: Int): String = String.format(Locale.ROOT, "%d", seconds)
 
     private fun stepInterval(direction: Int) {
         val steps = WatchRules.INTERVAL_STEPS
-        val current = app.prefs.watchRules.intervalSeconds
-        // 自己填过不在档上的数（比如 37）时，往两边最近的一档走
+        val current = app.prefs.watchRules.intervalTenths
+        // 自己填过不在档上的数（比如 37 秒）时，往两边最近的一档走
         val next = if (direction < 0) {
             steps.lastOrNull { it < current } ?: steps.first()
         } else {
             steps.firstOrNull { it > current } ?: steps.last()
         }
-        changeRules { it.copy(intervalSeconds = next) }
+        changeRules { it.copy(intervalTenths = next) }
     }
 
     // ---- 开、关 ----
@@ -549,7 +545,7 @@ class CameraActivity : Activity() {
             val rules = app.prefs.watchRules
             watch = CameraWatch(rules, now())
             errors = 0
-            app.brain?.cameraOpened(rules.intervalSeconds)
+            app.brain?.cameraOpened(WatchRules.seconds(rules.intervalTenths))
             say("", R.color.ati_dim)
             handler.removeCallbacks(tick)
             handler.postDelayed(tick, TICK_MS)
@@ -601,7 +597,7 @@ class CameraActivity : Activity() {
         openCamera()
     }
 
-    // ---- 每秒走一下：到点了就看一眼 ----
+    // ---- 每 0.1 秒走一下：到点了就看一眼 ----
 
     private fun step() {
         val running = watch ?: return
@@ -614,7 +610,8 @@ class CameraActivity : Activity() {
             stop(it)
             return
         }
-        if (running.msUntilDue(now) == 0L && session != null) glance(running, now)
+        // 上一眼还没看完就先等着，看完马上看下一眼（间隔很短时不用一下一下记「跳过了」）
+        if (running.msUntilDue(now) == 0L && session != null && inflight == null) glance(running, now)
         refresh()
     }
 
@@ -717,7 +714,8 @@ class CameraActivity : Activity() {
 
     private companion object {
         const val REQUEST_CAMERA = 21
-        const val TICK_MS = 1000L
+        /** 多久查一次到没到点：和最短的间隔（0.1 秒）一样 */
+        const val TICK_MS = 100L
         const val MAX_BUFFER = 1280
         const val FRAME_EDGE = 768
         const val JPEG_QUALITY = 80

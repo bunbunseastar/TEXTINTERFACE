@@ -402,9 +402,9 @@ class BodyService : Service() {
                 else -> null
             }
 
-            override fun cameraOpened(intervalSeconds: Int) {
-                log.info("摄像头开了（每 $intervalSeconds 秒看一眼）")
-                body.showNotice(getString(R.string.notice_camera_opened, intervalSeconds))
+            override fun cameraOpened(seconds: String) {
+                log.info("摄像头开了（每 $seconds 秒看一眼）")
+                body.showNotice(getString(R.string.notice_camera_opened, seconds))
             }
 
             override fun glanced(event: Event) {

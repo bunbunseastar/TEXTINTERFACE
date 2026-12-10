@@ -135,11 +135,22 @@ class Prefs(context: Context) {
 
     // ---- 摄像头（B2）：多久看一眼、每天最多几眼、一次最长多久、画面没变跳不跳 ----
 
+    /**
+     * 摄像头多久看一眼（0.1 秒为单位）。0.10.1 以前存的是整数秒：换算过来，超过 60 秒的按 60 秒
+     * （用户 2026-12-10 把范围改成了 0–60 秒）。
+     */
+    private fun cameraIntervalTenths(): Int = when {
+        store.contains(KEY_CAMERA_INTERVAL_TENTHS) -> store.getInt(KEY_CAMERA_INTERVAL_TENTHS, WatchRules.DEFAULT_INTERVAL_TENTHS)
+        store.contains(KEY_CAMERA_INTERVAL) -> (store.getInt(KEY_CAMERA_INTERVAL, 60) * 10)
+            .coerceIn(WatchRules.MIN_INTERVAL_TENTHS, WatchRules.MAX_INTERVAL_TENTHS)
+        else -> WatchRules.DEFAULT_INTERVAL_TENTHS
+    }
+
     /** 摄像头的几条规矩。存坏了（超出范围）就用默认的。 */
     var watchRules: WatchRules
         get() = try {
             WatchRules(
-                store.getInt(KEY_CAMERA_INTERVAL, WatchRules.DEFAULT_INTERVAL_SECONDS),
+                cameraIntervalTenths(),
                 store.getInt(KEY_CAMERA_LIMIT, WatchRules.DEFAULT_DAILY_GLANCES),
                 store.getInt(KEY_CAMERA_MAX_MINUTES, WatchRules.DEFAULT_MAX_MINUTES),
                 store.getBoolean(KEY_CAMERA_SKIP_SIMILAR, true),
@@ -148,7 +159,8 @@ class Prefs(context: Context) {
             WatchRules()
         }
         set(value) = store.edit()
-            .putInt(KEY_CAMERA_INTERVAL, value.intervalSeconds)
+            .putInt(KEY_CAMERA_INTERVAL_TENTHS, value.intervalTenths)
+            .remove(KEY_CAMERA_INTERVAL)
             .putInt(KEY_CAMERA_LIMIT, value.dailyLimit)
             .putInt(KEY_CAMERA_MAX_MINUTES, value.maxMinutes)
             .putBoolean(KEY_CAMERA_SKIP_SIMILAR, value.skipSimilar)
@@ -277,7 +289,10 @@ class Prefs(context: Context) {
         const val KEY_SHOW_LIMIT = "show.daily_limit"
         const val KEY_SHOW_DATE = "show.date"
         const val KEY_SHOW_COUNT = "show.count"
+        /** 0.10.1 以前存的是整数秒（20–600） */
         const val KEY_CAMERA_INTERVAL = "camera.interval"
+        /** 0.10.2 起：单位 0.1 秒（1–600） */
+        const val KEY_CAMERA_INTERVAL_TENTHS = "camera.interval_tenths"
         const val KEY_CAMERA_LIMIT = "camera.daily_limit"
         const val KEY_CAMERA_MAX_MINUTES = "camera.max_minutes"
         const val KEY_CAMERA_SKIP_SIMILAR = "camera.skip_similar"

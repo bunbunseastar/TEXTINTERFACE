@@ -17,20 +17,43 @@ class CameraWatchTest {
     private val bright = IntArray(THUMB_WIDTH * THUMB_HEIGHT) { 160 }
 
     @Test
-    fun `自己填的间隔 在范围里的整数才认`() {
-        assertEquals(20, WatchRules.parseInterval("20"))
-        assertEquals(37, WatchRules.parseInterval(" 37 "))
-        assertEquals(600, WatchRules.parseInterval("600"))
-        for (bad in listOf("", "  ", "19", "601", "0", "-30", "45.5", "abc", "99999999999")) {
+    fun `自己填的间隔 0到60秒 可以带小数`() {
+        assertEquals(200, WatchRules.parseInterval("20"))
+        assertEquals(370, WatchRules.parseInterval(" 37 "))
+        assertEquals(600, WatchRules.parseInterval("60"))
+        assertEquals(1, WatchRules.parseInterval("0.1"))
+        assertEquals(5, WatchRules.parseInterval(".5"))
+        assertEquals(15, WatchRules.parseInterval("1.5"))
+        assertEquals(25, WatchRules.parseInterval("2，5"))  // 中文逗号当小数点
+        assertEquals(3, WatchRules.parseInterval("0.25"))  // 多的小数四舍五入到 0.1 秒
+        assertEquals(600, WatchRules.parseInterval("60.04"))
+        for (bad in listOf("", "  ", "0", "0.0", "0.04", "-1", "60.1", "61", "600", "abc", "1.2.3", "99999999999999")) {
             assertNull(WatchRules.parseInterval(bad), bad)
         }
         // 认出来的数一定能用来定规矩
-        assertEquals(37, WatchRules(intervalSeconds = WatchRules.parseInterval("37")!!).intervalSeconds)
+        assertEquals(375, WatchRules(intervalTenths = WatchRules.parseInterval("37.5")!!).intervalTenths)
+    }
+
+    @Test
+    fun `间隔写给人看`() {
+        assertEquals("60", WatchRules.seconds(600))
+        assertEquals("0.5", WatchRules.seconds(5))
+        assertEquals("37.5", WatchRules.seconds(375))
+        assertEquals("0.1", WatchRules.seconds(1))
+    }
+
+    @Test
+    fun `不到一秒的间隔 也按0点1秒算到点`() {
+        val watch = CameraWatch(WatchRules(intervalTenths = 5), startedAtMs = 0)
+        assertEquals(500, watch.msUntilDue(0))
+        assertIs<Glance.Look>(watch.decide(500, 0, flat))
+        assertEquals(400, watch.msUntilDue(600))
+        assertTrue("每 0.5 秒看一眼" in watch.facts(600).single())
     }
 
     @Test
     fun `一打开先等一个间隔 之后每个间隔到一次点`() {
-        val watch = CameraWatch(WatchRules(intervalSeconds = 30), startedAtMs = 0)
+        val watch = CameraWatch(WatchRules(intervalTenths = 300), startedAtMs = 0)
         assertEquals(30_000, watch.msUntilDue(0))
         assertEquals(0, watch.msUntilDue(30_000))
         assertIs<Glance.Look>(watch.decide(30_000, 0, flat))
@@ -89,7 +112,8 @@ class CameraWatchTest {
 
     @Test
     fun `上限不合法的设不进去`() {
-        assertFailsWith<IllegalArgumentException> { WatchRules(intervalSeconds = 5) }
+        assertFailsWith<IllegalArgumentException> { WatchRules(intervalTenths = 0) }
+        assertFailsWith<IllegalArgumentException> { WatchRules(intervalTenths = 601) }
         assertFailsWith<IllegalArgumentException> { WatchRules(dailyLimit = 0) }
         assertFailsWith<IllegalArgumentException> { WatchRules(maxMinutes = 1000) }
     }

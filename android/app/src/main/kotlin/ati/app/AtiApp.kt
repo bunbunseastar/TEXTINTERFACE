@@ -86,8 +86,8 @@ class AtiApp : Application() {
         /** 摄像头那一页（B2）：现在不能看一眼的原因（暂停了、她睡着了）；能看时是 null。 */
         fun glanceBlocked(): String?
 
-        /** 摄像头打开了（每 [intervalSeconds] 秒看一眼）：窗口里记一行。 */
-        fun cameraOpened(intervalSeconds: Int)
+        /** 摄像头打开了（每 [seconds] 秒看一眼，已经写成给人看的样子，比如「0.5」）：窗口里记一行。 */
+        fun cameraOpened(seconds: String)
 
         /** 摄像头看的一眼：[event] 里是单独一次看图得出的描述。怎么反应由她决定。 */
         fun glanced(event: ati.core.agent.Event)

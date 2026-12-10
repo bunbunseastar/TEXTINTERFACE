@@ -533,12 +533,13 @@
     <string name="camera_blocked_paused">暂停中，这一眼没看（不花钱）。</string>
     <string name="camera_blocked_asleep">她睡着了，这一眼没看（不花钱）。</string>
     <string name="camera_section_rules">多久看一眼、看多少</string>
-    <string name="camera_interval_line">每 %1$d 秒看一眼。</string>
+    <string name="camera_interval_line">每 %1$s 秒看一眼。</string>
     <string name="camera_interval_less">看得勤一点</string>
     <string name="camera_interval_more">看得少一点</string>
-    <string name="camera_interval_type">或者自己填（%1$d–%2$d 秒）</string>
+    <string name="camera_interval_type">或者自己填（0–60 秒，可以带小数，最小 0.1）</string>
+    <string name="camera_interval_hint">0.1–60</string>
     <string name="camera_interval_apply">定下</string>
-    <string name="camera_interval_bad">间隔要填 %1$d 到 %2$d 之间的整数（秒），没有改。</string>
+    <string name="camera_interval_bad">间隔要填 0 到 60 秒之间的数（比 0 大，最小 0.1，可以带小数），没有改。</string>
     <string name="camera_daily_line">每天最多看 %1$d 眼（今天看了 %2$d 眼）。</string>
     <string name="camera_daily_less">少 50 眼</string>
     <string name="camera_daily_more">多 50 眼</string>
@@ -548,7 +549,7 @@
     <string name="camera_skip_on">画面和上一眼差不多时跳过：开着（省钱）</string>
     <string name="camera_skip_off">画面和上一眼差不多时跳过：关着（每一眼都看）</string>
     <string name="camera_skip_toggle">切换</string>
-    <string name="notice_camera_opened">（你打开了摄像头给她看：每 %1$d 秒看一眼）</string>
+    <string name="notice_camera_opened">（你打开了摄像头给她看：每 %1$s 秒看一眼）</string>
     <string name="notice_camera_closed">（摄像头关了：%1$s）</string>
     <string name="show_share_label">给她看</string>
     <string name="show_title">给她看</string>

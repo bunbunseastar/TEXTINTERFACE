@@ -1,5 +1,7 @@
 package ati.core.look
 
+import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlin.math.abs
 
 /*
@@ -7,7 +9,7 @@ import kotlin.math.abs
  *
  * 用户 2026-12-09 定的是「固定间隔一直看」：开着的时候每隔一段看一眼，交给看图模型，描述交给她，她自己决定说不说话。
  * 为了不变成无限循环调用模型，有三道上限，都能在摄像头那一页调：
- * - 间隔：默认 60 秒，最短 20 秒；
+ * - 间隔：默认 60 秒，0.1–60 秒，可以带一位小数（用户 2026-12-10 改的：原来是 20–600 秒的整数）；上一眼没看完不看下一眼；
  * - 每天最多看几眼：默认 200；
  * - 一次最长看多久：默认 60 分钟，到了就停。
  * 另外，画面和上一眼几乎一样时跳过（不花钱；可以关掉这一条）。她睡着、程序暂停、上一眼还没看完时也跳过。
@@ -16,34 +18,48 @@ import kotlin.math.abs
  */
 
 data class WatchRules(
-    val intervalSeconds: Int = DEFAULT_INTERVAL_SECONDS,
+    /** 多久看一眼，单位是 0.1 秒（600 就是 60 秒） */
+    val intervalTenths: Int = DEFAULT_INTERVAL_TENTHS,
     val dailyLimit: Int = DEFAULT_DAILY_GLANCES,
     val maxMinutes: Int = DEFAULT_MAX_MINUTES,
     /** 画面和上一眼几乎一样时跳过 */
     val skipSimilar: Boolean = true,
 ) {
     init {
-        require(intervalSeconds in MIN_INTERVAL_SECONDS..MAX_INTERVAL_SECONDS) { "间隔不合法：$intervalSeconds 秒" }
+        require(intervalTenths in MIN_INTERVAL_TENTHS..MAX_INTERVAL_TENTHS) { "间隔不合法：${seconds(intervalTenths)} 秒" }
         require(dailyLimit in 1..MAX_DAILY_GLANCES) { "每天上限不合法：$dailyLimit" }
         require(maxMinutes in MIN_MAX_MINUTES..MAX_MAX_MINUTES) { "一次最长不合法：$maxMinutes 分钟" }
     }
 
     companion object {
-        const val DEFAULT_INTERVAL_SECONDS = 60
-        const val MIN_INTERVAL_SECONDS = 20
-        const val MAX_INTERVAL_SECONDS = 600
+        const val DEFAULT_INTERVAL_TENTHS = 600
+        const val MIN_INTERVAL_TENTHS = 1
+        const val MAX_INTERVAL_TENTHS = 600
         const val DEFAULT_DAILY_GLANCES = 200
         const val MAX_DAILY_GLANCES = 2000
         const val DEFAULT_MAX_MINUTES = 60
         const val MIN_MAX_MINUTES = 5
         const val MAX_MAX_MINUTES = 240
 
-        /** 调间隔时的几档（秒） */
-        val INTERVAL_STEPS: List<Int> = listOf(20, 30, 45, 60, 90, 120, 180, 300, 600)
+        /** 调间隔时的几档（单位 0.1 秒：0.1、0.5、1、2、3、5、10、15、20、30、45、60 秒） */
+        val INTERVAL_STEPS: List<Int> = listOf(1, 5, 10, 20, 30, 50, 100, 150, 200, 300, 450, 600)
 
-        /** 用户自己填的间隔（秒）：是 [MIN_INTERVAL_SECONDS]–[MAX_INTERVAL_SECONDS] 里的整数才认，别的（空、字母、小数、超出范围）都是 null。 */
-        fun parseInterval(text: String): Int? =
-            text.trim().toIntOrNull()?.takeIf { it in MIN_INTERVAL_SECONDS..MAX_INTERVAL_SECONDS }
+        /**
+         * 用户自己填的间隔（秒，可以带小数；中文逗号、句号也认作小数点）→ 单位 0.1 秒。
+         * 多于一位的小数四舍五入到 0.1 秒；四舍五入以后不在 [MIN_INTERVAL_TENTHS]–[MAX_INTERVAL_TENTHS] 里的、
+         * 不是数的，都是 null。
+         */
+        fun parseInterval(text: String): Int? {
+            val cleaned = text.trim().replace('，', '.').replace(',', '.').replace('。', '.')
+            if (cleaned.isEmpty() || cleaned.length > 12) return null
+            val number = cleaned.toBigDecimalOrNull() ?: return null
+            val tenths = number.setScale(1, RoundingMode.HALF_UP).movePointRight(1)
+            if (tenths < BigDecimal(MIN_INTERVAL_TENTHS) || tenths > BigDecimal(MAX_INTERVAL_TENTHS)) return null
+            return tenths.toInt()
+        }
+
+        /** 0.1 秒为单位的数写成给人看的秒数：600 → "60"，5 → "0.5"，375 → "37.5"。 */
+        fun seconds(tenths: Int): String = if (tenths % 10 == 0) "${tenths / 10}" else "${tenths / 10}.${tenths % 10}"
     }
 }
 
@@ -83,7 +99,7 @@ class CameraWatch(var rules: WatchRules, private val startedAtMs: Long) {
     /** 到下一次看还有多少毫秒（0 表示到点了）。 */
     fun msUntilDue(nowMs: Long): Long {
         val from = lastTickMs ?: startedAtMs
-        return maxOf(0L, from + rules.intervalSeconds * 1000L - nowMs)
+        return maxOf(0L, from + rules.intervalTenths * 100L - nowMs)
     }
 
     /** 这一次开了多久（毫秒）。 */
@@ -122,7 +138,7 @@ class CameraWatch(var rules: WatchRules, private val startedAtMs: Long) {
     fun facts(nowMs: Long): List<String> {
         val minutes = elapsedMs(nowMs) / 60_000
         return listOf(
-            "这是这次开着摄像头以来的第 $looks 眼（每 ${rules.intervalSeconds} 秒看一眼，画面没怎么变的那几眼不给你看）；" +
+            "这是这次开着摄像头以来的第 $looks 眼（每 ${WatchRules.seconds(rules.intervalTenths)} 秒看一眼，画面没怎么变的那几眼不给你看）；" +
                 "摄像头开了 ${if (minutes < 1) "不到 1" else minutes.toString()} 分钟。",
         )
     }

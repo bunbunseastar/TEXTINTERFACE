@@ -4,7 +4,7 @@
 
 An AI character who lives in a text window on your desktop. She has a persistent memory, wakes up on her own when you are quiet, expresses herself through her window (typing, font size and colour, moving and resizing the window, drawing small pictures) and may also choose to stay silent. Not a desktop pet, and not a chatbot.
 
-**Android version**: a standalone Android app lives in the [`android`](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) folder of this repository (version 0.10.1, APK on the Releases page).
+**Android version**: a standalone Android app lives in the [`android`](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) folder of this repository (version 0.10.2, APK on the Releases page).
 
 **Current version: 1.25.1.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
 
