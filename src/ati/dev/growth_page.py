@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from ati.dev.table_fill import filling
 from ati.dev.text_viewer import open_viewer, view_button
 from ati.self_model.schema import KINDS, STATES, VERDICTS
 from ati.self_model.store import SelfModel
@@ -118,16 +119,17 @@ class GrowthPage(QWidget):
         self.overview.setText(f"待你批准 {sum(r['status'] == 'pending' for r in rows)} 条　·　"
                               f"生效中 {len(self._effective)} 条　·　最近七天还可生效 {self.book.week_left()} 条")
         self.table.blockSignals(True)
-        self.table.setRowCount(len(rows))
-        selected = 0
-        for i, r in enumerate(rows):
-            state = STATES[r["status"]] if r["status"] != "active" or r["id"] in self._effective else "暂停使用"
-            for j, text in enumerate((state, KINDS[r["kind"]], r["content"])):
-                cell = QTableWidgetItem(text)
-                cell.setData(Qt.ItemDataRole.UserRole, r["id"])
-                self.table.setItem(i, j, cell)
-            if r["id"] == keep:
-                selected = i
+        with filling(self.table):
+            self.table.setRowCount(len(rows))
+            selected = 0
+            for i, r in enumerate(rows):
+                state = STATES[r["status"]] if r["status"] != "active" or r["id"] in self._effective else "暂停使用"
+                for j, text in enumerate((state, KINDS[r["kind"]], r["content"])):
+                    cell = QTableWidgetItem(text)
+                    cell.setData(Qt.ItemDataRole.UserRole, r["id"])
+                    self.table.setItem(i, j, cell)
+                if r["id"] == keep:
+                    selected = i
         if rows:
             self.table.selectRow(selected)
         self.table.blockSignals(False)

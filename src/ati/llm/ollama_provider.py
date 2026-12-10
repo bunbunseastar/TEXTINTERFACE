@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ati.llm.base import CancelToken, LLMProviderError, LLMRequest, LLMResponse, StructuredMode, TokenUsage
+from ati.llm.base import NO_AUDIO, CancelToken, LLMProviderError, LLMRequest, LLMResponse, StructuredMode, TokenUsage
 from ati.llm.http import get_json, post_json
 from ati.llm.http_provider import HttpProvider
 
@@ -72,6 +72,8 @@ class OllamaProvider(HttpProvider):
         return names
 
     def _call(self, request: LLMRequest, mode: StructuredMode, cancel: CancelToken | None) -> LLMResponse:
+        if any(m.audios for m in request.messages):
+            raise LLMProviderError(NO_AUDIO)
         body: dict[str, Any] = {
             "model": self.model,
             # Ollama 的图片写在消息的 images 里（base64，不带 data: 前缀）

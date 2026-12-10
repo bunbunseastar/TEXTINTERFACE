@@ -29,13 +29,14 @@ from ati.learning.actions import LEARNING_ACTION_NAMES
 from ati.web.actions import WEB_ACTION_NAMES
 from ati.computer.actions import COMPUTER_ACTION_NAMES
 from ati.emotion.slumber import GO_TO_SLEEP
+from ati.music.service import MUSIC_ACTIONS
 
 
 def test_levels_cover_every_action_exactly_once():
     every_action = (
         set(ACTION_NAMES) | set(ENVIRONMENT_ACTION_NAMES) | set(MEMORY_ACTION_NAMES) | set(INTERACTION_ACTIONS)
         | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES) | set(BODY_LANGUAGE_ACTIONS) | {WANT}
-        | set(COMPUTER_ACTION_NAMES)
+        | set(COMPUTER_ACTION_NAMES) | set(MUSIC_ACTIONS)
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
     assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION, GO_TO_SLEEP}

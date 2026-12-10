@@ -488,7 +488,8 @@ def test_emotion_page(make_app, tmp_path, wait_until):
     assert page.table.item(0, 1).text() == "她自己说的" and "好奇" in page.table.item(0, 2).text()
     assert "好奇" in page.status_label.text()
     assert page.mood_gauge.value_label.text() == signed(app.emotion.current().mood)
-    assert page.radar.values["curious"] == pytest.approx(app.emotion.current().dim("curious"))
+    # 这个数跟着真实的时间慢慢回落，页面读的和这里读的隔了一小会儿：整套测试一起跑、机器忙的时候差过十万分之三（1.19.1）
+    assert page.radar.values["curious"] == pytest.approx(app.emotion.current().dim("curious"), abs=0.01)
     # 每一条可以打开看详情：完整的原因、前后的数、她说的为什么
     viewer = page.show_detail(0)
     text = viewer.text.toPlainText()

@@ -76,6 +76,14 @@ def describe_window_action(action: str, params: dict) -> str:
             return ""
         until = result.get("until")
         return f"去睡了（打算睡到 {until}）" if isinstance(until, str) and until else "去睡了"
+    if action == "sway_to_music":
+        from ati.music.sway import OLD_STYLE_NAMES, STYLE_NAMES
+
+        names = {**OLD_STYLE_NAMES, **STYLE_NAMES}
+        style = result.get("style", params.get("style"))
+        return f"跟着歌晃（{names.get(style, style)}）" if isinstance(style, str) else "跟着歌晃"
+    if action == "stop_swaying":
+        return "不跟着歌晃了" if result.get("was_swaying") else ""
     if action == "pin_window":
         if result.get("changed") is False:
             return ""

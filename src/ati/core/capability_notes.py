@@ -87,6 +87,17 @@ def limits_of(name: str, limits: LimitsSection, rest: RestSection | None = None)
         )
     if name == "shout":
         return f"字最大 {limits.max_shout_font_size} pt。"
+    if name == "sway_to_music":
+        return (
+            "只有用户在「设置」里打开了陪听歌、电脑上正在放歌（网易云音乐、QQ音乐、Spotify）时能用；"
+            "幅度有上限；换歌、歌停了、用户拖窗口、暂停、免打扰、你睡着时会自己停。"
+        )
+    if name == "look_up_song":
+        return "只有用户在「陪听歌」里打开了「查歌词和热评」时能用；只查正在放的这一首，一天有上限。"
+    if name == "control_music":
+        return "只在你回用户发来的话的那一轮能用，用户说一次话最多按几下；要用户打开「替你切歌、暂停」；现在只会切网易云音乐。"
+    if name == "note_song":
+        return "只能给正在放的这一首记；记在你的记忆里，以后放到这首会告诉你。"
     return ""
 
 

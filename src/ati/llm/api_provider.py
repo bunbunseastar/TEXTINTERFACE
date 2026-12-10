@@ -276,11 +276,12 @@ def _tool_arguments(message: dict[str, Any]) -> str | None:
 
 
 def _message(message: LLMMessage) -> dict[str, Any]:
-    """OpenAI 兼容的消息。带图片时内容写成多段（文字 + image_url）。"""
-    if not message.images:
+    """OpenAI 兼容的消息。带图片、声音时内容写成多段（文字 + image_url / input_audio）。"""
+    if not message.images and not message.audios:
         return {"role": message.role, "content": message.content}
     parts: list[dict[str, Any]] = [{"type": "text", "text": message.content}]
     parts += [{"type": "image_url", "image_url": {"url": image.data_url}} for image in message.images]
+    parts += [{"type": "input_audio", "input_audio": {"data": audio.data, "format": audio.format}} for audio in message.audios]
     return {"role": message.role, "content": parts}
 
 

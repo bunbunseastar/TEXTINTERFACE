@@ -47,9 +47,9 @@ def base_models() -> ModelsConfig:
 
 
 def test_roles_are_described_honestly():
-    assert MODEL_ROLE_KEYS == ("chat", "memory", "reflection", "embedding", "web", "learning", "vision")
+    assert MODEL_ROLE_KEYS == ("chat", "memory", "reflection", "embedding", "web", "learning", "vision", "listening")
     in_use = {role.key for role in MODEL_ROLES if role.in_use}
-    assert in_use == {"chat", "memory", "reflection", "embedding", "web", "learning", "vision"}  # P9 向量；P12 网页摘录；P13 自主学习；P17 看图
+    assert in_use == {"chat", "memory", "reflection", "embedding", "web", "learning", "vision", "listening"}  # P9 向量；P12 网页摘录；P13 自主学习；P17 看图；1.22.0 听歌
     assert "不会被调用" not in model_role("embedding").note and "按意思" in model_role("embedding").note
     for role in MODEL_ROLES:
         if not role.in_use:

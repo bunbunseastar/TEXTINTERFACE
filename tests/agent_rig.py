@@ -111,6 +111,7 @@ def build_rig(
     today=None,
     prepare=None,
     plain_talk=None,
+    reminder=None,
     extra_system=None,
     **agent_options: Any,
 ) -> Rig:
@@ -150,6 +151,8 @@ def build_rig(
     kwargs: dict[str, Any] = {"clock": clock} if clock is not None else {}
     if plain_talk is not None:
         kwargs["plain_talk"] = plain_talk
+    if reminder is not None:
+        kwargs["reminder"] = reminder
     if scheduler is not None:
         kwargs["autonomy_gate"] = scheduler.blocked_reason
         kwargs["observations"] = scheduler.take_pending

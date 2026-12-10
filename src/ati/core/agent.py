@@ -135,11 +135,15 @@ class Agent(QObject):
         observations: Callable[[], list[Event]] | None = None,
         prepare: Callable[[tuple[str, ...], list[Turn], Callable[[], None]], None] | None = None,
         plain_talk: PlainTalkGuard | None = None,
+        reminder: Callable[[list], str | None] | None = None,
         sleep_gate: Callable[[str | None], bool] | None = None,
         message_filter: Callable[[str], bool] | None = None,
         parent: QObject | None = None,
     ) -> None:
         """autonomy_gate：自主唤醒发出请求前调用，返回不能调用的原因（可以时返回 None）。
+        reminder：她的决定执行之前给它看一眼（决定里的动作）；它返回一段事实（例如「你说要去睡了，动作里却没有
+        go_to_sleep」，见 ati.emotion.slumber），就把这段话告诉她、让她重新输出一次。一轮最多一次；
+        重新输出的那次没成，就用原来那次。
         sleep_gate：收到用户消息（None：用户点了她的选项）时先问一下；返回 True 表示她睡着了、这条先收着
         （1.15.0，见 ati.emotion.slumber），这里就不处理、不调用模型。
         observations：开始处理用户消息时调用，取走还没告诉角色的窗口事件。
@@ -167,6 +171,10 @@ class Agent(QObject):
         self._plain_talk = plain_talk
         #: 这一轮第一次的决定（让她重说的时候留着）：(决定, 分数, 回应)
         self._first_try: tuple[ModelDecision, float, LLMResponse] | None = None
+        #: 说了却没做（1.19.1）：见 __init__ 的说明。这一轮提醒过没有；提醒之前的那次决定（重新输出没成时用它）
+        self._reminder = reminder
+        self._reminded = False
+        self._before_reminder: tuple[ModelDecision, LLMResponse] | None = None
 
         self._state = STATE_IDLE
         self._closed = False
@@ -365,6 +373,7 @@ class Agent(QObject):
         self._turn_observed = []
         self._base_request = None
         self._current_request = None
+        self._before_reminder = None
         self._batch_id = None
         log.info("第 %d 轮：她还没开口，用户又发来了消息：放下这次的请求，等用户发完合在一起重新想", turn.number)
         self._set_state(STATE_IDLE)
@@ -485,6 +494,8 @@ class Agent(QObject):
         self._turn = turn
         self._attempts = 0
         self._first_try = None
+        self._reminded = False
+        self._before_reminder = None
         self._batch_id = None
         observation = build_observation(self._body, self._executor.permissions)
         self._base_request = self._builder.build(turn, history, observation)
@@ -668,12 +679,36 @@ class Agent(QObject):
             return
 
         assert decision is not None
+        self._before_reminder = None
+        if self._remind(turn, decision, response):
+            return  # 把事实告诉她了，等她重新输出
         if self._plain_talk is not None:
             chosen = self._review_plain_talk(turn, decision, response)
             if chosen is None:
                 return  # 让她重说了，等回应
             decision, response = chosen
         self._accept(turn, decision, response)
+
+    def _remind(self, turn: Turn, decision: ModelDecision, response: LLMResponse) -> bool:
+        """说了却没做：有要告诉她的事实，就附在这次输出后面让她重新输出一次。返回 True 表示已经发出去了。"""
+        if self._reminder is None or self._reminded or self._first_try is not None:
+            return False
+        try:
+            note = self._reminder(list(decision.actions))
+        except Exception:  # noqa: BLE001 - 查不了就当没有
+            log.exception("第 %d 轮：检查她是不是说了却没做时出错", turn.number)
+            return False
+        if not note:
+            return False
+        self._reminded = True
+        self._before_reminder = (decision, response)
+        log.info("第 %d 轮：她说了却没做，把这件事告诉她，让她重新输出一次：%s", turn.number, " ".join(note.split())[:80])
+        assert self._base_request is not None
+        messages = list(self._base_request.messages)
+        messages.append(LLMMessage(role="assistant", content=response.text.strip()[:MAX_ECHOED_OUTPUT_CHARS]))
+        messages.append(LLMMessage(role="user", content=note))
+        self._send(self._base_request.model_copy(update={"messages": messages}))
+        return True
 
     def _review_plain_talk(
         self, turn: Turn, decision: ModelDecision, response: LLMResponse
@@ -709,7 +744,13 @@ class Agent(QObject):
     def _use_first_try(self, turn: Turn, why: str) -> bool:
         """让她重说的那次发不出去或没成：用第一次的。没有在等重说就返回 False。"""
         if self._first_try is None:
-            return False
+            before = self._before_reminder
+            if before is None:
+                return False
+            self._before_reminder = None
+            log.warning("第 %d 轮：让她重新输出的那次没成（%s），用原来那次", turn.number, why)
+            self._accept(turn, before[0], before[1])
+            return True
         log.warning("第 %d 轮：重说的那次没成（%s），用第一次的", turn.number, why)
         decision, _score, response = self._first_try
         self._first_try = None

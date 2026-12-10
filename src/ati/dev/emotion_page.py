@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ati.dev.table_fill import filling
 from ati.dev.text_viewer import open_viewer
 from ati.emotion.model import DIM_LABEL, RADAR, EmotionState, active_combos, dim_max, drift, label, signed
 from ati.emotion.service import KINDS, EmotionService, state_of
@@ -404,22 +405,23 @@ class EmotionPage(QWidget):
 
     def _fill_table(self, rows: list[dict[str, Any]]) -> None:
         rows = list(reversed(rows))  # 最近的在上面
-        self.table.setRowCount(len(rows))
-        for index, row in enumerate(rows):
-            values = (
-                dt.datetime.fromtimestamp(row["at"]).strftime("%H:%M:%S"),
-                KINDS.get(row["kind"], row["kind"]),
-                row["cause"],
-                _pair(row["mood_before"], row["mood"], sign=True),
-                _pair(row["energy_before"], row["energy"]),
-                _pair(row["boredom_before"], row["boredom"]),
-            )
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.ItemDataRole.UserRole, row["id"])
-                if column == 2:
-                    item.setToolTip(value + "\n（双击看详情）")
-                self.table.setItem(index, column, item)
+        with filling(self.table):
+            self.table.setRowCount(len(rows))
+            for index, row in enumerate(rows):
+                values = (
+                    dt.datetime.fromtimestamp(row["at"]).strftime("%H:%M:%S"),
+                    KINDS.get(row["kind"], row["kind"]),
+                    row["cause"],
+                    _pair(row["mood_before"], row["mood"], sign=True),
+                    _pair(row["energy_before"], row["energy"]),
+                    _pair(row["boredom_before"], row["boredom"]),
+                )
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setData(Qt.ItemDataRole.UserRole, row["id"])
+                    if column == 2:
+                        item.setToolTip(value + "\n（双击看详情）")
+                    self.table.setItem(index, column, item)
         self.detail_button.setEnabled(False)
 
     def show_selected_detail(self) -> None:

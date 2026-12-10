@@ -145,6 +145,14 @@ def fetch_page(
     except WebError:
         raise
     except urllib.error.HTTPError as exc:
+        headers = exc.headers or {}
+        if exc.code in (401, 403, 429, 503) and (
+            (headers.get("cf-mitigated") or "").lower() == "challenge"
+            or (exc.code == 403 and "cloudflare" in (headers.get("Server") or "").lower())
+        ):
+            raise WebError("http", f"网站开着人机验证，不让程序读（HTTP {exc.code}）") from exc
+        if exc.code == 403:
+            raise WebError("http", "网站不让程序读（HTTP 403，多半是防机器人的设置）") from exc
         raise WebError("http", f"网站回应了错误（HTTP {exc.code}）") from exc
     except urllib.error.URLError as exc:
         reason = exc.reason

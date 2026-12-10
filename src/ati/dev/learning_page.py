@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ati.dev.table_fill import filling
 from ati.learning.book import GOAL_ORIGINS, GOAL_STATUSES, SESSION_STATUSES, LearningBook
 from ati.learning.worker import LearningWorker
 from ati.memory.store import MemoryRejected
@@ -313,27 +314,29 @@ class LearningPage(QWidget):
         self.stop_button.setEnabled(current is not None)
 
         goals = self.book.goals()
-        self.goals_table.setRowCount(len(goals))
-        for row, goal in enumerate(goals):
-            values = (str(goal["id"]), goal["question"], goal["why"], GOAL_ORIGINS.get(goal["origin"], goal["origin"]),
-                      GOAL_STATUSES.get(goal["status"], goal["status"]), str(goal["sessions"]))
-            for column, value in enumerate(values):
-                self.goals_table.setItem(row, column, QTableWidgetItem(value))
+        with filling(self.goals_table):
+            self.goals_table.setRowCount(len(goals))
+            for row, goal in enumerate(goals):
+                values = (str(goal["id"]), goal["question"], goal["why"], GOAL_ORIGINS.get(goal["origin"], goal["origin"]),
+                          GOAL_STATUSES.get(goal["status"], goal["status"]), str(goal["sessions"]))
+                for column, value in enumerate(values):
+                    self.goals_table.setItem(row, column, QTableWidgetItem(value))
 
         selected = self._selected_session()
         sessions = self.book.sessions(limit=200)
         self.sessions_table.blockSignals(True)
-        self.sessions_table.setRowCount(len(sessions))
-        for row, session in enumerate(sessions):
-            values = (_time(session["started_at"]), session["question"],
-                      SESSION_STATUSES.get(session["status"], session["status"]),
-                      f"{session['searches']} / {session['reads']} / {session['calls']}", session["summary"])
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.ItemDataRole.UserRole, session["id"])
-                self.sessions_table.setItem(row, column, item)
-            if session["id"] == selected:
-                self.sessions_table.selectRow(row)
+        with filling(self.sessions_table):
+            self.sessions_table.setRowCount(len(sessions))
+            for row, session in enumerate(sessions):
+                values = (_time(session["started_at"]), session["question"],
+                          SESSION_STATUSES.get(session["status"], session["status"]),
+                          f"{session['searches']} / {session['reads']} / {session['calls']}", session["summary"])
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setData(Qt.ItemDataRole.UserRole, session["id"])
+                    self.sessions_table.setItem(row, column, item)
+                if session["id"] == selected:
+                    self.sessions_table.selectRow(row)
         self.sessions_table.blockSignals(False)
         self._show_selected_session()
 

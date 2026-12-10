@@ -403,6 +403,33 @@ def _v10(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _v11(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 按事件取它的消息和动作（记忆整理、写日记、聊天记录页、情绪的详情都这样取）。
+        -- 以前没有这两个索引，每取一件事都要把整张表翻一遍：记录多了以后整理和打开「设置」都很慢（1.19.3）。
+        CREATE INDEX IF NOT EXISTS messages_event ON messages(event_id, id);
+        CREATE INDEX IF NOT EXISTS action_history_event ON action_history(event_id, id);
+    """)
+
+
+def _v12(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 她对听过的歌的看法（陪听歌第三步，1.23.0）：她用 note_song 自己写的，用她自己的话。
+        -- feeling：love 爱听 / fine 还行 / dislike 听不下去 / unsure 说不准。words：她写的话。
+        -- player、title、artist：记的时候在放的那一首（播放器报的，只是资料）；netease_id：查到过网易云上的编号就记下。
+        CREATE TABLE song_notes (
+            id INTEGER PRIMARY KEY, at REAL NOT NULL,
+            player TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, artist TEXT NOT NULL DEFAULT '',
+            song_key TEXT NOT NULL,
+            feeling TEXT NOT NULL CHECK(feeling IN ('love','fine','dislike','unsure')),
+            words TEXT NOT NULL DEFAULT '',
+            netease_id INTEGER,
+            event_id INTEGER REFERENCES events(id) ON DELETE SET NULL
+        );
+        CREATE INDEX song_notes_song ON song_notes(song_key, at);
+    """)
+
+
 #: 全部迁移，按版本从小到大。只能在末尾追加，不能修改已经发布的迁移。
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "第一版：事件、消息、动作、记忆、事项、状态", _v1),
@@ -415,6 +442,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(8, "情绪：九种情绪的每一次变化", _v8),
     Migration(9, "她想要的东西和收到的文件", _v9),
     Migration(10, "操控电脑的记录和闹钟", _v10),
+    Migration(11, "按事件取消息和动作的索引", _v11),
+    Migration(12, "她对听过的歌的看法", _v12),
 )
 
 

@@ -248,6 +248,11 @@ class AddonHost:
         """在她的窗口里写一行灰色的程序提示（不是她说的话）。"""
         self._app.body.show_notice(text)
 
+    def shake_window(self, strength: int) -> bool:
+        """她的窗口抖一阵（两三秒，越来越轻；1.21.0）。strength 是像素，最多 30。
+        暂停、免打扰、睡着、窗口没显示时不抖。返回抖没抖。"""
+        return self._app.shake_window(strength)
+
     # ---- 登记 ----
 
     def add_context_section(self, provider: Callable[[], tuple[str, str] | None]) -> None:

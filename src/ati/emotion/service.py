@@ -623,6 +623,9 @@ class EmotionService(QObject):
             lines.append("人在这些状态下常有的倾向（只是倾向，做不做、做什么，由你自己决定）：")
             for name, body in chosen:
                 lines.append(f"【{name}】{body}")
+            if self.rest() == NO_SLEEP and any(name in ("困了", "被吵醒") for name, _body in chosen):
+                # 这两段里提到去睡；她现在睡不了，就说清楚，免得她嘴上说去睡、其实什么都没发生（1.19.1）
+                lines.append("（你现在不能真的去睡：「自己去睡觉」这项能力没有开放，go_to_sleep 用不了。）")
         return "\n".join(lines)
 
     def summary(self) -> str:

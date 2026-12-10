@@ -53,6 +53,8 @@ BLURRED_MARK = "（记不太清了，只记得个大概）"
 
 #: 每次附上的长期记忆：最多几条、合计最多多少字
 CONTEXT_MEMORY_LIMIT = 8
+#: 保存过的轮里，还记得「它是哪个事件」的最近几轮
+RECORDED_TURNS_KEPT = 8
 CONTEXT_MEMORY_CHARS = 1500
 #: 附上几条还没做完的事
 CONTEXT_TASK_LIMIT = 10
@@ -173,6 +175,10 @@ class MemoryService:
         self._clock = clock
         #: 这次运行里已经提前登记过事件的轮：轮的编号 → 事件 ID
         self._event_ids: dict[int, int] = {}
+        #: 最近保存过的几轮：(轮的编号, 开始的时间) → 事件 ID。情绪这些在一轮保存之后才来问「这一轮是哪个事件」；
+        #: 1.19.2 之前保存完就不记得了，再问会另外登记一个空的事件——每一轮都多出一件空的事，
+        #: 「攒够几件就整理」快了一倍。
+        self._recorded: dict[tuple[int, float], int] = {}
 
     # ---- 保存 ----
 
@@ -180,6 +186,9 @@ class MemoryService:
         """这一轮在数据库里的事件 ID；还没登记就先登记。"""
         event_id = self._event_ids.get(turn.number)
         if event_id is None:
+            event_id = self._recorded.get((turn.number, turn.at))  # 已经保存过的一轮：就是保存时的那个事件
+            if event_id is not None:
+                return event_id
             event_id = self.store.record_event(turn.event, turn.details, at=turn.at, turn=turn.number)
             self._event_ids[turn.number] = event_id
         return event_id
@@ -187,11 +196,16 @@ class MemoryService:
     def forget_pending_events(self) -> None:
         """记忆从备份恢复了：提前登记过的事件已经不在数据库里，这一轮结束时重新登记。"""
         self._event_ids.clear()
+        self._recorded.clear()
 
     def record_turn(self, turn: Turn) -> int | None:
         """一轮结束了：保存它。出错时只记日志，不影响角色继续活动。"""
         try:
-            return self.store.record_turn(turn, event_id=self._event_ids.pop(turn.number, None))
+            event_id = self.store.record_turn(turn, event_id=self._event_ids.pop(turn.number, None))
+            self._recorded[(turn.number, turn.at)] = event_id
+            while len(self._recorded) > RECORDED_TURNS_KEPT:
+                del self._recorded[next(iter(self._recorded))]
+            return event_id
         except Exception:  # noqa: BLE001 - 保存失败不能让程序停下
             log.exception("保存第 %d 轮到记忆数据库时出错", turn.number)
             return None

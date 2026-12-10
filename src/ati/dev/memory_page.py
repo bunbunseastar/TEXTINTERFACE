@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ati.dev.table_fill import filling
 from ati.memory.consolidation import EXTRACTION, REFLECTION, MemoryConsolidator
 from ati.memory.database import MemoryDatabase
 from ati.dev.text_viewer import TextViewer, open_viewer
@@ -481,59 +482,61 @@ class MemoryPage(QWidget):
         _text, statuses = FILTERS[max(0, self.filter.currentIndex())]
         selected = self.selected_memory_id()
         rows = self._store.memories(statuses=statuses, limit=MEMORY_ROWS)
-        self.memory_table.setRowCount(len(rows))
-        now = time.time()
-        for position, row in enumerate(rows):
-            status = STATUSES.get(row["status"], row["status"])
-            if row["status"] == "disputed":
-                others = "、".join(f"#{other}" for other in self._store.conflicts_of(row["id"]))
-                status += f"（和 {others} 矛盾）" if others else ""
-            values = (
-                str(row["id"]),
-                row["content"],
-                CATEGORIES.get(row["category"], row["category"]),
-                KINDS.get(row["kind"], row["kind"]),
-                f"{row['confidence']:.1f}",
-                status,
-                _ORIGINS.get(row["origin"], row["origin"]),
-                _datetime(row["created_at"]),
-                describe_strength(retention(row, now), bool(row["blurred_at"])),
-                _emotion(row),
-            )
-            tip = self._memory_tooltip(row)
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.ItemDataRole.UserRole, row["id"])
-                if tip:
-                    item.setToolTip(tip)
-                if row["status"] in ("invalid", "superseded"):
-                    item.setForeground(Qt.GlobalColor.gray)
-                self.memory_table.setItem(position, column, item)
-            if row["id"] == selected:
-                self.memory_table.selectRow(position)
+        with filling(self.memory_table):
+            self.memory_table.setRowCount(len(rows))
+            now = time.time()
+            for position, row in enumerate(rows):
+                status = STATUSES.get(row["status"], row["status"])
+                if row["status"] == "disputed":
+                    others = "、".join(f"#{other}" for other in self._store.conflicts_of(row["id"]))
+                    status += f"（和 {others} 矛盾）" if others else ""
+                values = (
+                    str(row["id"]),
+                    row["content"],
+                    CATEGORIES.get(row["category"], row["category"]),
+                    KINDS.get(row["kind"], row["kind"]),
+                    f"{row['confidence']:.1f}",
+                    status,
+                    _ORIGINS.get(row["origin"], row["origin"]),
+                    _datetime(row["created_at"]),
+                    describe_strength(retention(row, now), bool(row["blurred_at"])),
+                    _emotion(row),
+                )
+                tip = self._memory_tooltip(row)
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setData(Qt.ItemDataRole.UserRole, row["id"])
+                    if tip:
+                        item.setToolTip(tip)
+                    if row["status"] in ("invalid", "superseded"):
+                        item.setForeground(Qt.GlobalColor.gray)
+                    self.memory_table.setItem(position, column, item)
+                if row["id"] == selected:
+                    self.memory_table.selectRow(position)
 
         selected_task = self.selected_task_id()
         tasks = self._store.open_tasks(limit=200)
         finished = self._store.finished_tasks(time.time() - FINISHED_TASK_DAYS * 86400)
-        self.task_table.setRowCount(len(tasks) + len(finished))
-        for position, task in enumerate(tasks + finished):
-            due = time.strftime("%Y-%m-%d", time.localtime(task["due_at"])) if task["due_at"] else ""
-            if due and task["reminded_at"]:
-                due += "（已经叫醒过她）"
-            values = (str(task["id"]), task["content"], _datetime(task["created_at"]), due, _task_state(task))
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                item.setData(Qt.ItemDataRole.UserRole, task["id"])
-                if task["status"] != "open":
-                    font = item.font()
-                    font.setStrikeOut(column != 4)
-                    item.setFont(font)
-                    item.setForeground(QColor("#8a8a8a"))
-                if column == 1:
-                    item.setToolTip(task["content"])
-                self.task_table.setItem(position, column, item)
-            if task["id"] == selected_task:
-                self.task_table.selectRow(position)
+        with filling(self.task_table):
+            self.task_table.setRowCount(len(tasks) + len(finished))
+            for position, task in enumerate(tasks + finished):
+                due = time.strftime("%Y-%m-%d", time.localtime(task["due_at"])) if task["due_at"] else ""
+                if due and task["reminded_at"]:
+                    due += "（已经叫醒过她）"
+                values = (str(task["id"]), task["content"], _datetime(task["created_at"]), due, _task_state(task))
+                for column, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    item.setData(Qt.ItemDataRole.UserRole, task["id"])
+                    if task["status"] != "open":
+                        font = item.font()
+                        font.setStrikeOut(column != 4)
+                        item.setFont(font)
+                        item.setForeground(QColor("#8a8a8a"))
+                    if column == 1:
+                        item.setToolTip(task["content"])
+                    self.task_table.setItem(position, column, item)
+                if task["id"] == selected_task:
+                    self.task_table.selectRow(position)
 
         self.backup_list.clear()
         for path in self._database.list_backups():

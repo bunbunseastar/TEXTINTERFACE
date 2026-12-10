@@ -424,6 +424,71 @@ class RestSection(_Section):
     disturbances_deep: int = Field(default=4, ge=1, le=20)
     #: 上面说的「几分钟之内」是多少秒
     disturb_window_seconds: float = Field(default=180.0, ge=10.0, le=3600.0)
+    #: 她在话里说去睡了、却没有用 go_to_sleep 时，程序把这件事告诉她、让她重新输出一次（1.19.1）。
+    #: 这种时候会多调用一次模型；关掉就和以前一样，什么都不多做
+    remind_when_only_said: bool = True
+
+
+class MusicSection(_Section):
+    """陪听歌（P22，1.20.0，见 ati/music）。用户在「设置」→「陪听歌」里保存的在 data/music.json，叠加在这里之上。
+
+    打开以后程序会从 Windows 的「媒体控制」读网易云音乐、QQ音乐、Spotify 在放的歌名和歌手（别的软件不读），
+    她跟着晃的时候读系统音量表的起伏（只是「现在有多响」，不录声音）。都不存盘、不进日志。"""
+
+    #: 总开关（默认关：打开时设置页会说明读什么）
+    enabled: bool = False
+    #: 换歌时叫醒她一次，告诉她在放什么（每次是一次调用）。关掉就等她下次醒来时在「在放的歌」里看到
+    wake_on_change: bool = True
+    #: 一首歌放了多少秒才告诉她（来回切歌时不每一首都叫她）
+    settle_seconds: float = Field(default=12.0, ge=0.0, le=120.0)
+    #: 她晃的幅度最多多少像素（她自己定幅度，超过的按这个）
+    max_sway_px: int = Field(default=24, ge=4, le=60)
+    #: 她跟着晃的时候，暂停了多少秒算「歌停了」、她就停下来
+    stop_after_pause_seconds: float = Field(default=4.0, ge=0.0, le=60.0)
+    #: 让她真的听（1.22.0，默认关）：录那三家播放器程序自己放出的声音（别的程序的声音录不到），
+    #: 只在内存里留最近几十秒，用来对拍子；选了「听歌」模型时还会把一小段交给它听
+    hear: bool = False
+    #: 每次听多少秒
+    listen_seconds: float = Field(default=15.0, ge=5.0, le=30.0)
+    #: 一首歌听几段（开头一段，以后大约每隔一分多钟一段）；0 是只用声音对拍子、不交给模型听
+    listens_per_song: int = Field(default=2, ge=0, le=4)
+    #: 一天最多听多少段（每段是「听歌」模型的一次调用）
+    max_listens_per_day: int = Field(default=80, ge=0, le=1000)
+    #: 查歌词和热评（1.23.0，默认关）：她用 look_up_song 时，把在放的歌名、歌手发给网易云的网站，查这一首的歌词和热评（不登录）
+    look_up: bool = False
+    #: 一天最多查几次
+    max_lookups_per_day: int = Field(default=30, ge=0, le=500)
+    #: 替用户切歌、暂停（1.24.0，默认关）：只在用户叫她的那一轮，按网易云自己的全局快捷键
+    control: bool = False
+    #: 网易云「设置」→「快捷键」里的全局快捷键（用户改过就跟着改）
+    netease_next_key: str = "Ctrl+Alt+Right"
+    netease_previous_key: str = "Ctrl+Alt+Left"
+    netease_play_pause_key: str = "Ctrl+Alt+P"
+    #: 用户说一次话，她最多按几下（「连切三首」够用）
+    max_controls_per_message: int = Field(default=3, ge=1, le=10)
+
+    @field_validator("netease_next_key", "netease_previous_key", "netease_play_pause_key")
+    @classmethod
+    def _combo(cls, value: str) -> str:
+        from ati.music.control import parse_combo
+
+        return parse_combo(value).text
+
+
+class ScreenSection(_Section):
+    """屏幕分享（P23，1.25.0，见 ati/screen）。用户在「设置」→「屏幕分享」里保存的在 data/screen.json，叠加在这里之上。
+
+    只有用户能打开（托盘菜单或设置页里「给她看屏幕」→ 圈一块区域 / 选一个窗口），她自己不能开。
+    开着时每隔一段截一张用户选的那一块，缩小后交给「看图」模型描述，她看到的只是描述。截图只在内存里，用完就丢。"""
+
+    #: 多久看一眼（秒）
+    interval_seconds: float = Field(default=60.0, ge=20.0, le=1800.0)
+    #: 画面和上一眼几乎一样时跳过（不花钱）
+    skip_unchanged: bool = True
+    #: 每天最多看几眼（每一眼是「看图」模型的一次调用）
+    max_looks_per_day: int = Field(default=200, ge=1, le=2000)
+    #: 一次最长看多少分钟，到了自己停
+    max_minutes: float = Field(default=60.0, ge=1.0, le=720.0)
 
 
 class InterfaceSection(_Section):
@@ -454,6 +519,8 @@ class AppConfig(_Section):
     plain_talk: PlainTalkSection = PlainTalkSection()
     motion: MotionSection = MotionSection()
     rest: RestSection = RestSection()
+    music: MusicSection = MusicSection()
+    screen: ScreenSection = ScreenSection()
     interface: InterfaceSection = InterfaceSection()
     logging: LoggingSection = LoggingSection()
     paths: PathsSection = PathsSection()
@@ -501,6 +568,11 @@ MODEL_ROLES: tuple[ModelRole, ...] = (
         "vision", "看图", "chat", True,
         "她看工作区里的图片和视频（抽几帧）时，由它在没有任何动作可用的情况下描述画面，她只看到描述。"
         "要选一个能看图的模型；不选就看不了图片和视频（对话的模型不一定能看图）。",
+    ),
+    ModelRole(
+        "listening", "听歌", "chat", True,
+        "陪听歌里「让她真的听」开着时，由它在没有任何动作可用的情况下听播放器的一小段声音、写下听到了什么，"
+        "她看到的是它写的。要选一个能听声音的模型（比如 Gemini）；不选就只用声音对拍子，不听内容。",
     ),
 )
 MODEL_ROLE_KEYS = tuple(role.key for role in MODEL_ROLES)

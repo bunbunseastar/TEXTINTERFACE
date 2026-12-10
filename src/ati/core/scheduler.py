@@ -44,6 +44,8 @@ from ati.core.events import (
     LEARNING_FINISHED,
     WISH_ANSWERED,
     ALARM_RANG,
+    MUSIC_PLAYING,
+    SCREEN_SEEN,
     EXTRA_EVENTS,
     Event,
     EventBus,
@@ -507,6 +509,10 @@ class Scheduler(QObject):
             self._next_reason = "你在后台的一次学习结束了。"
         elif WISH_ANSWERED in types:
             self._next_reason = "你想要的东西有了回音。"
+        elif SCREEN_SEEN in types:
+            self._next_reason = "用户给你看的屏幕又看了一眼。"
+        elif MUSIC_PLAYING in types:
+            self._next_reason = "用户在放歌。"
         elif extra := next((item for kind, item in EXTRA_EVENTS.items() if kind in types), None):
             self._next_reason = extra.reason  # 附加包登记的事件（见 ati/addons.py）
         elif CAPABILITY_UNLOCKED in types:
@@ -570,7 +576,8 @@ class Scheduler(QObject):
         if event.type in OBSERVED_EVENTS:
             extra = EXTRA_EVENTS.get(event.type)
             if self.asleep() and (
-                event.type in WINDOW_EVENTS or event.type == USER_RETURNED or (extra is not None and extra.lost_when_asleep)
+                event.type in WINDOW_EVENTS or event.type in (USER_RETURNED, MUSIC_PLAYING, SCREEN_SEEN)
+                or (extra is not None and extra.lost_when_asleep)
             ):
                 return  # 她睡着了，不知道这些；不留到醒来再说
             self._pending.append(event)

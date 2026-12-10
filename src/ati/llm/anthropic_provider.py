@@ -28,6 +28,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ati.llm.base import (
+    NO_AUDIO,
     CancelToken,
     LLMMessage,
     LLMProviderError,
@@ -116,6 +117,8 @@ def split_messages(messages: list[LLMMessage]) -> tuple[str, list[dict[str, Any]
     system_parts: list[str] = []
     turns: list[dict[str, Any]] = []
     images: list[list[Any]] = []
+    if any(message.audios for message in messages):
+        raise LLMProviderError(NO_AUDIO)
     for message in messages:
         if not message.content.strip() and not message.images:
             continue

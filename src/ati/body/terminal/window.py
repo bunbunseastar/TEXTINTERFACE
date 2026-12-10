@@ -81,6 +81,8 @@ class TerminalWindow(QWidget):
     closed = Signal()
     #: 用户亲自操作了窗口：(种类, 说明)。见 BodySignals.window_event。
     user_window_event = Signal(str, object)
+    #: 用户在标题栏、边框上按下了左键（Windows；要拖或者要改大小）。1.20.0：她跟着歌晃时一按就停
+    frame_grabbed = Signal()
 
     def __init__(
         self,
@@ -282,6 +284,10 @@ class TerminalWindow(QWidget):
         """程序或角色马上要改变窗口：接下来一小段时间里的变化不算用户的操作。"""
         self._programmatic_until = time.monotonic() + PROGRAMMATIC_GRACE_SECONDS
 
+    def clear_programmatic_grace(self) -> None:
+        """之后的变化又算用户的了（1.20.0：她跟着歌晃时每一帧都标成程序改的，用户一按住就要马上算用户的）。"""
+        self._programmatic_until = 0.0
+
     def _programmatic(self) -> bool:
         return time.monotonic() < self._programmatic_until
 
@@ -403,6 +409,12 @@ class TerminalWindow(QWidget):
 
     def nativeEvent(self, event_type, message):  # noqa: N802 - Qt 命名
         """Windows：标题栏、边框上按下左键（Qt 收不到那里的鼠标），只是看；拖着有分量时改窗口的落点。"""
+        if event_type == b"windows_generic_MSG":
+            try:
+                if read_ncl_button_down(message) is not None:
+                    self.frame_grabbed.emit()
+            except Exception:  # noqa: BLE001 - 读不了就当没按
+                log.debug("读标题栏按下没成功", exc_info=True)
         if self.touch.enabled and event_type == b"windows_generic_MSG":
             try:
                 if self._heavy.handle(message):

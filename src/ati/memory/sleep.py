@@ -13,7 +13,11 @@
 
 日记由她自己的口吻写（系统提示词里有她的核心人格），只写真的发生过的事。模型的输出是数据：
 连线的两头、大意的那一条都要是这次给它看过的记忆，程序检查之后才写进去。
-调用次数和平时的记忆整理算在一起（[memory] max_calls_per_day），用完了就跳过，第二天再来，不影响白天。
+调用次数和平时的记忆整理算在一起（[memory] max_calls_per_day）。平时的自动整理要给它留几次（1.19.3）：
+以前白天、半夜补整理把次数用光，到了钟点日记就写不成，一连几天都没有日记。
+
+漏了几天（程序没开、次数用完、模型出错）：按天补写，一天一篇，一次睡觉最多补几篇，剩下的下一次接着补（1.19.3）。
+日记没写成时，过一阵再试，一天最多试几次。
 """
 from __future__ import annotations
 
@@ -66,6 +70,15 @@ GIST_BATCH = 20
 WEEK_DAYS = 7
 CHAPTER_WEEKS = 4
 CHAPTER_MIN_WEEKS = 2
+#: 平时的自动整理要给「睡一觉」留几次：整理新记忆 1 次、补写日记最多 3 篇、周记 1 次（1.19.3）
+SLEEP_RESERVE_CALLS = 5
+#: 一次睡觉最多写几篇日记（漏了好几天时，剩下的下一次睡觉接着补）
+MAX_DIARIES_PER_SLEEP = 3
+#: 补日记时一次最多往后看多少个事件
+BACKLOG_EVENTS = 3000
+#: 日记没写成（调用次数用完、模型出错）：隔多久再试；一天最多试几次（包括第一次）
+DIARY_RETRY_SECONDS = 3600
+DIARY_ATTEMPTS = 3
 
 DAY, WEEK, CHAPTER = "day", "week", "chapter"
 STEPS = ("extract", DAY, WEEK, CHAPTER, "strength")
@@ -205,11 +218,16 @@ class MemorySleep(QObject):
         self._notes: list[str] = []
         self._reason = ""
         self._waiting_extraction = False
+        #: 这一次睡觉：日记有没有没写成、写了几篇、是不是在补写前几天的
+        self._diary_missed = False
+        self._diaries = 0
+        self._catching_up = False
         self.last_result = ""
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.check)
         consolidator.finished.connect(self._on_consolidated)
+        consolidator.sleep_reserve = self.reserve
 
     # ---- 什么时候睡 ----
 
@@ -228,6 +246,24 @@ class MemorySleep(QObject):
     def last(self) -> dict[str, Any]:
         return self.store.get_state(SLEEP_STATE, {}) or {}
 
+    @staticmethod
+    def _retry_left(last: dict[str, Any]) -> bool:
+        """上一次睡觉日记没写成，并且今天还能再试。"""
+        return bool(last.get("diary_pending")) and int(last.get("attempts", 1)) < DIARY_ATTEMPTS
+
+    def reserve(self) -> int:
+        """平时的自动整理今天要给睡觉留几次。
+
+        调用次数按日历上的日子算，用今天这份次数的是今天钟点上的那一次睡觉（钟点是 3 点的话，就是今天凌晨 3 点那次）。
+        那一次睡完了（日记也写成了），今天剩下的次数就不用再留。"""
+        if not self.active:
+            return 0
+        last = self.last()
+        today = dt.date.fromtimestamp(self._clock()).isoformat()
+        if last.get("day") == today and not self._retry_left(last):
+            return 0
+        return min(SLEEP_RESERVE_CALLS, self.settings.max_calls_per_day // 2)
+
     def schedule_check(self, delay_ms: int = CHECK_INTERVAL_MS) -> None:
         if not self._closed and self.active:
             self._timer.start(max(0, delay_ms))
@@ -241,6 +277,8 @@ class MemorySleep(QObject):
         today = sleep_day(now, self.settings.sleep_hour)
         if last.get("day") != today:
             return f"过了 {self.settings.sleep_hour} 点，该睡了"
+        if self._retry_left(last) and now - float(last.get("at", 0)) >= DIARY_RETRY_SECONDS:
+            return "上一次日记没写成，再试一次"
         quiet = self.settings.sleep_after_quiet_hours
         if quiet > 0 and now - float(last.get("at", 0)) >= MIN_HOURS_BETWEEN_SLEEPS * 3600:
             spoke = self._last_user_message_at()
@@ -288,6 +326,9 @@ class MemorySleep(QObject):
             self._steps.append("growth")
         self._notes = []
         self._reason = reason
+        self._diary_missed = False
+        self._diaries = 0
+        self._catching_up = False
         log.info("睡一觉：开始（%s）", reason)
         self.status_changed.emit()
         QTimer.singleShot(0, self._advance)
@@ -344,10 +385,37 @@ class MemorySleep(QObject):
             self._notes.append("自我认识：" + note)
             QTimer.singleShot(0, self._advance)
 
+    def _diary_events(self) -> tuple[list[dict[str, Any]], int]:
+        """这一篇日记写哪些事件：还没写进日记的事里最早的那一天（按睡觉的钟点分天）。
+
+        返回 (那一天的事件, 后面还有几天没写)。都是今天的事时，就是今天到现在的（和以前一样）；
+        补写前几天的时候（_catching_up）不写今天。前面没什么可写的日子直接跳过，不调用模型。"""
+        cursor = self.store.get_state(DIARY_CURSOR)
+        events = self._new_events() if cursor is None else self.store.events_after(int(cursor), limit=BACKLOG_EVENTS)
+        hour = self.settings.sleep_hour
+        today = sleep_day(self._clock(), hour)
+        groups: list[tuple[str, list[dict[str, Any]]]] = []
+        for item in events:
+            day = sleep_day(item["at"], hour)
+            if groups and groups[-1][0] == day:
+                groups[-1][1].append(item)
+            else:
+                groups.append((day, [item]))
+        while len(groups) > 1 and not _meaningful(groups[0][1]):
+            self.store.set_state(DIARY_CURSOR, groups[0][1][-1]["id"])
+            groups.pop(0)
+        if not groups or (self._catching_up and groups[0][0] >= today):
+            return [], 0
+        later = sum(1 for day, _items in groups[1:] if day < today)
+        # 一天里的事太多：给模型看最后的那些（和以前一样），但这一天的都算写过了
+        return groups[0][1], later
+
     def _step_day(self) -> bool:
-        events = self._new_events()
+        events, later = self._diary_events()
+        if self._catching_up and not events:
+            return False
         meaningful = bool(events) and _meaningful(events)
-        fading = self.store.fading_without_gist(GIST_BATCH)
+        fading = [] if self._catching_up else self.store.fading_without_gist(GIST_BATCH)
         if not meaningful and not fading:
             if events:
                 self.store.set_state(DIARY_CURSOR, events[-1]["id"])
@@ -356,7 +424,7 @@ class MemorySleep(QObject):
         now = self._clock()
         since = float(self.last().get("at", 0)) or (now - FIRST_DIARY_HOURS * 3600)
         new_memories = self.store.memories_since(since, limit=40)
-        topic = "\n".join(message["text"] for item in events for message in item["messages"])
+        topic = "\n".join(message["text"] for item in events[-DIARY_EVENTS:] for message in item["messages"])
         shown_ids = {row["id"] for row in new_memories} | {row["id"] for row in fading}
         older = [
             row for row in self.store.search_memories(topic, limit=15, max_chars=3000, touch=False, include_important=False)
@@ -379,16 +447,22 @@ class MemorySleep(QObject):
             "fading": {row["id"] for row in fading},
             "period": period,
             "write_diary": meaningful,
+            "later": later if meaningful else 0,
         }
         curious = self._curious() if self._add_question is not None and meaningful else 0
         context["curious"] = curious
         diary_format = DIARY_FORMAT
         if curious > 0:
             diary_format += QUESTIONS_FORMAT.replace("{n}", str(curious))
-        system = self._system(
-            diary_format.replace("{day}", describe_day(period[1])).replace("{emotions}", EMOTION_CHOICES)
-        )
-        return self._ask(DAY, system, "\n\n".join(parts), DiaryOutput, context)
+        # 日记是哪一天的：那一天第一件事的日子（凌晨 3 点写的日记写的是前一天，补写的写的是那一天）
+        day = describe_day(period[0] if events else now)
+        system = self._system(diary_format.replace("{day}", day).replace("{emotions}", EMOTION_CHOICES))
+        started = self._ask(DAY, system, "\n\n".join(parts), DiaryOutput, context)
+        if started:
+            self._diaries += 1
+        elif meaningful:
+            self._diary_missed = True
+        return started
 
     def _step_week(self) -> bool:
         last_week = self.store.diary_entries(WEEK, limit=1)
@@ -483,6 +557,16 @@ class MemorySleep(QObject):
             note = self.apply(level, context, response.text)
         except ModelOutputError as exc:
             note = f"模型的输出无法使用：{exc}"
+            if level == DAY and context.get("write_diary"):
+                self._diary_missed = True
+        else:
+            if (
+                level == DAY and context.get("later", 0) > 0 and self._diaries < MAX_DIARIES_PER_SLEEP
+                and self._steps is not None
+            ):
+                # 前几天还有没写的：接着补下一天（周记、章节等补完再看）
+                self._catching_up = True
+                self._steps.insert(0, DAY)
         self._notes.append(note)
         QTimer.singleShot(0, self._advance)
 
@@ -494,6 +578,7 @@ class MemorySleep(QObject):
         self._request = None
         self._notes.append(f"{level}：模型调用失败：{error}")
         if level == DAY:
+            self._diary_missed = True
             # 日记没写成：后面的周记、章节也等明天
             self._steps = [step for step in (self._steps or []) if step not in (WEEK, CHAPTER)]
         QTimer.singleShot(0, self._advance)
@@ -592,9 +677,17 @@ class MemorySleep(QObject):
     def _finish(self) -> None:
         now = self._clock()
         summary = "；".join(self._notes) or "没有要做的"
-        self.store.set_state(
-            SLEEP_STATE, {"day": sleep_day(now, self.settings.sleep_hour), "at": now, "summary": summary}
-        )
+        day = sleep_day(now, self.settings.sleep_hour)
+        state: dict[str, Any] = {"day": day, "at": now, "summary": summary}
+        if self._diary_missed:
+            # 日记没写成：过一阵再试（见 due）。同一天里第几次没写成
+            last = self.last()
+            tried = int(last.get("attempts", 1)) + 1 if last.get("day") == day and last.get("diary_pending") else 1
+            state.update(diary_pending=True, attempts=tried)
+            if tried < DIARY_ATTEMPTS:
+                summary += f"（日记没写成，{DIARY_RETRY_SECONDS // 60} 分钟后再试）"
+                state["summary"] = summary
+        self.store.set_state(SLEEP_STATE, state)
         self._steps = None
         self._step = ""
         self.last_result = summary

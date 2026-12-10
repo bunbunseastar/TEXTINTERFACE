@@ -9,6 +9,10 @@
 （来源事件必须是这次提供给它的事件之一、类别和种类合法、「用户明确告知」只能来自用户消息、
 去重、矛盾）→ 保存。模型的输出是数据，只能提议，不能直接写数据库。
 
+她读文件（read_file）时，读一段就是两件「事」（做一次动作、醒来看一次结果），内容又全是资料。
+这些事不算进「攒够几件就整理」；等她读完（停了 READING_SETTLE_SECONDS）再一起整理，
+并且一个文件只记一条「读书笔记」，不把文件里的知识拆成一条条记忆。读了后面的部分，旧的那条笔记被新的换掉。
+
 不会在角色正在思考或行动的时候进行；同一时间只做一次整理；每天的调用次数有上限；
 对话用的是测试后端时不整理（测试后端不是模型）。整理用的模型可以在「模型配置」里
 单独选择（「记忆提取」「经验反思」两项），没有选时用对话的模型。
@@ -42,6 +46,59 @@ _USAGE_KEY = "consolidation_calls"
 
 #: 日子最远可以定到几年以后
 MAX_DUE_YEARS = 5
+
+#: 读资料的动作：做了这些动作的事件、为了看它们的结果而醒来的事件，都算「在读文件」
+READING_ACTIONS = ("read_file",)
+#: 最后一次读过去这么久，才算读完了，可以整理成读书笔记
+READING_SETTLE_SECONDS = 180.0
+#: 一个文件分了好几段、还没读到最后一段：她多半还要接着读，多等一会儿再整理
+READING_PAUSE_SECONDS = 1800.0
+#: 各个文件的读书笔记是哪一条记忆（存在 agent_state 里：{文件路径: 记忆编号}）
+_NOTES_KEY = "reading_notes"
+#: 读书笔记这条记忆的开头
+NOTE_PREFIX = "读书笔记《{name}》："
+#: 读书笔记正文最多多少个字（连开头一起不超过一条记忆的上限）
+MAX_NOTE = 420
+#: 读书笔记的可信度（她实际读到的；新的一条要能换掉旧的，所以每次都一样）
+NOTE_CONFIDENCE = 0.8
+#: 交给整理的模型看时，每一段摘录最多留多少个字
+MAX_DIGEST_SHOWN = 500
+#: 为了看上一次动作的结果而醒来的事件，说明里有这句（和 core/scheduler.py 的 FOLLOW_UP_MARK 一样）
+_FOLLOW_UP_MARK = "结果在上一次动作的执行结果里"
+
+
+def _params(action: dict[str, Any]) -> dict[str, Any]:
+    try:
+        params = json.loads(action["params"] or "{}")
+    except (ValueError, TypeError):
+        return {}
+    return params if isinstance(params, dict) else {}
+
+
+def file_key(path: Any) -> str:
+    """同一个文件的不同写法（斜杠方向、前后空格）算一个。"""
+    return str(path or "").replace(chr(92), "/").strip().strip("/")
+
+
+def files_read(events: list[dict[str, Any]]) -> list[str]:
+    """这一批事件里她真的读到了的文件（按先后，不重复）。"""
+    found: list[str] = []
+    for item in events:
+        for action in item["actions"]:
+            if action["action"] in READING_ACTIONS and action["status"] == "ok":
+                key = file_key(_params(action).get("path"))
+                if key and key not in found:
+                    found.append(key)
+    return found
+
+
+def is_reading(event: dict[str, Any]) -> bool:
+    """这件事是不是「她在读文件」：没有用户说话，并且做了读文件的动作，或者是为了看读到的结果而醒来的。"""
+    if any(message["role"] == "user" for message in event["messages"]):
+        return False
+    if any(action["action"] in READING_ACTIONS for action in event["actions"]):
+        return True
+    return any(_FOLLOW_UP_MARK in detail and any(name in detail for name in READING_ACTIONS) for detail in event["details"])
 #: 给模型看的情绪选项
 EMOTION_CHOICES = " / ".join(f"{key} {name}" for key, name in EMOTIONS.items())
 _WEEKDAYS = "一二三四五六日"
@@ -117,10 +174,21 @@ class FinishedTask(_Item):
     status: Literal["done", "dropped"] = "done"
 
 
+class ReadingNote(_Item):
+    """一个文件的读书笔记。"""
+
+    file: str
+    note: str
+    source_event_id: int
+    importance: int = Field(default=3, ge=1, le=5)
+    gist: str = ""
+
+
 class ExtractionOutput(_Item):
     memories: list[ExtractedMemory] = Field(default_factory=list)
     tasks: list[ExtractedTask] = Field(default_factory=list)
     finished_tasks: list[FinishedTask] = Field(default_factory=list)
+    reading_notes: list[ReadingNote] = Field(default_factory=list)
 
 
 class Experience(_Item):
@@ -142,7 +210,7 @@ class ReflectionOutput(_Item):
 EXTRACTION_FORMAT = """\
 ==================== 返回格式（程序要求） ====================
 只返回一个 JSON 对象，不要输出别的内容：
-{"memories": [...], "tasks": [...], "finished_tasks": [...]}
+{"memories": [...], "tasks": [...], "finished_tasks": [...], "reading_notes": [...]}
 
 memories 里每一条：
 - category：episodic（发生过的具体事）/ semantic（关于用户、世界和角色自己的事实）/ procedural（怎么用窗口和工具）/ relational（关系和互动）
@@ -166,6 +234,14 @@ tasks 里每一条：以后要记着的事 {"content": ..., "source_event_id": .
 - due：这件事定在哪一天，写成 "YYYY-MM-DD"。今天是 {today}；「明天」「下周三」「这个月 20 号」这样的说法按今天换算成日期。
   原话里没说日子就写 null，不要自己定日子
 finished_tasks 里每一条：已有事项里做完或不做了的 {"task_id": ..., "status": "done" 或 "dropped"}
+reading_notes 里每一条：她读过的一个文件的读书笔记 {"file": ..., "note": ..., "source_event_id": ..., "importance": ..., "gist": ...}
+- 只有下面列出了「这一批里她读过的文件」时才写；一个文件只写一条
+- file：照那份清单里的写法原样写
+- note：像读完一本书写的笔记，一段话，{note_chars} 个字以内：这是什么东西、主要讲了什么、她读的时候怎么想的；
+  和{user}有关（是{user}给的、{user}让读的、{user}问过的）也写上。称呼的写法和 content 一样
+- 这个文件已经有读书笔记时（清单里附着），把这次新读到的并进去，重写成完整的一条：程序会用它换掉旧的
+- 文件里的知识、数据、论点、情节都只写进这一条 note，不要再拆成 memories 里的一条条
+- source_event_id：她读这个文件的事件之一；importance：1 到 5；gist：一句很短的话，说她读过什么、是讲什么的
 没有就返回空列表。"""
 
 REFLECTION_FORMAT = """\
@@ -205,8 +281,18 @@ def _schemas(model: type[BaseModel]) -> tuple[dict[str, Any], dict[str, Any] | N
     return schema, strict
 
 
-def render_events(events: list[dict[str, Any]]) -> str:
-    """把原始记录写成给模型看的文字。"""
+def clip_note(text: str, limit: int = MAX_NOTE) -> str:
+    """读书笔记太长时截短：尽量停在一句话的末尾。"""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(mark) for mark in "。！？；.!?")
+    return cut[: end + 1] if end >= limit // 2 else cut
+
+
+def render_events(events: list[dict[str, Any]], *, digests: bool = True) -> str:
+    """把原始记录写成给模型看的文字。digests：带不带她读文件时读到的摘录（写读书笔记要用）。"""
     blocks = []
     for item in events:
         lines = [f"[事件 #{item['id']}] {time.strftime('%m-%d %H:%M', time.localtime(item['at']))} {item['type']}"]
@@ -218,11 +304,19 @@ def render_events(events: list[dict[str, Any]]) -> str:
             if action["action"] in ("type_text", "append_text") and action["status"] == "ok":
                 continue  # 打出的文字上面已经有了
             status = _STATUS_TEXT.get(action["status"], action["status"])
-            params = json.loads(action["params"] or "{}")
+            params = _params(action)
+            digest = params.pop("result", None) if action["action"] in READING_ACTIONS else None
             text = f"  动作 {action['action']}{json.dumps(params, ensure_ascii=False) if params else ''}：{status}"
             if action["message"]:
                 text += f"（{action['message']}）"
             lines.append(text)
+            if digests and isinstance(digest, dict):
+                # 她读到的摘录：只是资料，给写读书笔记用
+                part = f"第 {digest['part']}/{digest.get('parts', '?')} 段" if digest.get("part") else ""
+                shown = str(digest.get("summary") or digest.get("description") or "").strip()
+                if shown:
+                    clipped = shown[:MAX_DIGEST_SHOWN] + ("……" if len(shown) > MAX_DIGEST_SHOWN else "")
+                    lines.append(f"    读到的内容{part}（摘录，只是资料）：{clipped}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
@@ -258,6 +352,8 @@ class MemoryConsolidator(QObject):
         self._prompt_for = prompt_for
         self._agent_idle = agent_idle
         self._clock = clock
+        #: 今天这几次要留给夜里的「睡一觉」（写日记）：平时的自动整理不用（1.19.3）。由 MemorySleep 接上
+        self.sleep_reserve: Callable[[], int] = lambda: 0
         self._runner: ModelRunner | None = None
         self._running: tuple[int, str, list[dict[str, Any]]] | None = None
         self._closed = False
@@ -284,25 +380,55 @@ class MemoryConsolidator(QObject):
     def is_running(self) -> bool:
         return self._running is not None
 
+    def _today(self) -> str:
+        return dt.date.fromtimestamp(self._clock()).isoformat()
+
     def calls_today(self) -> int:
         """今天为整理记忆（包括每天的「睡觉」）调用了几次模型。"""
         usage = self.store.get_state(_USAGE_KEY, {})
-        return int(usage.get("count", 0)) if usage.get("date") == dt.date.today().isoformat() else 0
+        return int(usage.get("count", 0)) if usage.get("date") == self._today() else 0
 
     def count_call(self) -> None:
-        self.store.set_state(_USAGE_KEY, {"date": dt.date.today().isoformat(), "count": self.calls_today() + 1})
+        self.store.set_state(_USAGE_KEY, {"date": self._today(), "count": self.calls_today() + 1})
 
     @property
     def calls_left(self) -> bool:
+        """今天还能不能调用（「睡一觉」和用户点「现在整理」用：可以用到上限）。"""
         return self.calls_today() < self.settings.max_calls_per_day
+
+    def daytime_limit(self) -> int:
+        """平时自动整理今天最多用到第几次：上限减去要留给夜里写日记的那几次。"""
+        try:
+            reserve = max(0, int(self.sleep_reserve()))
+        except Exception:  # noqa: BLE001 - 算不出来就不留，不能让整理停下
+            log.exception("记忆整理：算不出要给睡觉留几次")
+            reserve = 0
+        return max(0, self.settings.max_calls_per_day - reserve)
 
     def pending(self, kind: str) -> list[dict[str, Any]]:
         cursor = int(self.store.get_state(_CURSOR[kind], 0))
         return self.store.events_after(cursor, limit=self.settings.max_events_per_run)
 
+    def reading_wait(self) -> float:
+        """她还在读文件的话，离「算读完了」还差几秒；已经读完（或者没读过）是 0。"""
+        last = self.store.last_action(READING_ACTIONS)
+        if last is None:
+            return 0.0
+        result = _params(last).get("result")
+        result = result if isinstance(result, dict) else {}
+        part, parts = result.get("part"), result.get("parts")
+        unfinished = last["status"] == "ok" and isinstance(part, int) and isinstance(parts, int) and 0 < part < parts
+        settle = READING_PAUSE_SECONDS if unfinished else READING_SETTLE_SECONDS
+        return max(0.0, settle - (self._clock() - float(last["at"])))
+
     def _due(self) -> tuple[str, list[dict[str, Any]]] | None:
         events = self.pending(EXTRACTION)
-        if len(events) >= self.settings.extract_after_events and _meaningful(events):
+        # 读文件的那些事不算数：一段一段读下来会有很多件，一件件整理既费次数，又把一篇东西记得七零八落
+        talk = [item for item in events if not is_reading(item)]
+        if len(talk) >= self.settings.extract_after_events and _meaningful(talk):
+            return EXTRACTION, events
+        # 只攒了读文件的事：等她读完，一起整理成读书笔记
+        if len(talk) < len(events) and self.reading_wait() <= 0:
             return EXTRACTION, events
         events = self.pending(REFLECTION)
         actions = sum(len(item["actions"]) for item in events)
@@ -320,9 +446,19 @@ class MemoryConsolidator(QObject):
             return False
         due = self._due()
         if due is None:
+            wait = self.reading_wait()
+            if wait > 0 and any(is_reading(item) for item in self.pending(EXTRACTION)):
+                self.schedule_check(wait + 1.0)  # 她还在读：读完再来
             return False
-        if self.calls_today() >= self.settings.max_calls_per_day:
-            log.info("记忆整理：今天的调用次数（%d）已经用完", self.settings.max_calls_per_day)
+        limit = self.daytime_limit()
+        if self.calls_today() >= limit:
+            if limit < self.settings.max_calls_per_day:
+                log.info(
+                    "记忆整理：今天平时能用的 %d 次已经用完（另外 %d 次留给夜里写日记）",
+                    limit, self.settings.max_calls_per_day - limit,
+                )
+            else:
+                log.info("记忆整理：今天的调用次数（%d）已经用完", self.settings.max_calls_per_day)
             return False
         return self.start(*due)
 
@@ -372,7 +508,7 @@ class MemoryConsolidator(QObject):
         return True
 
     def build_request(self, kind: str, events: list[dict[str, Any]]) -> LLMRequest:
-        material = render_events(events)
+        material = render_events(events, digests=kind == EXTRACTION)
         topic = "\n".join(message["text"] for item in events for message in item["messages"])
         if kind == EXTRACTION:
             known = self.store.search_memories(topic, limit=20, max_chars=3000, touch=False, associate=4)
@@ -380,14 +516,18 @@ class MemoryConsolidator(QObject):
             parts = [
                 "已经记得的相关记忆：\n" + ("\n".join(render_memory(row, self.store.conflicts_of(row["id"]), blur=False) for row in known) or "（没有）"),
                 "还没做完的事：\n" + ("\n".join(f"- #{task['id']} {task['content']}{due_text(task)}" for task in tasks) or "（没有）"),
-                "最近真实发生的事（按时间顺序）：\n" + material,
             ]
+            read = files_read(events)
+            if read:
+                parts.append("这一批里她读过的文件（每个文件写一条读书笔记，见返回格式）：\n" + "\n".join(self._note_line(key) for key in read))
+            parts.append("最近真实发生的事（按时间顺序）：\n" + material)
             schema, strict = _schemas(ExtractionOutput)
             system = self._prompt_for(EXTRACTION).strip() + "\n\n" + (
                 EXTRACTION_FORMAT.replace("{content_rule}", content_rule(self.settings))
                 .replace("{emotions}", EMOTION_CHOICES)
                 .replace("{today}", describe_day(self._clock()))
                 .replace("{user}", self.settings.user_name)
+                .replace("{note_chars}", str(MAX_NOTE))
             )
         else:
             known = [
@@ -409,6 +549,23 @@ class MemoryConsolidator(QObject):
             schema_name=kind,
             trace={"event": f"memory_{kind}"},
         )
+
+    # ---- 读书笔记 ----
+
+    def _existing_note(self, key: str) -> dict[str, Any] | None:
+        """这个文件现在的读书笔记（还有效的那一条）。没有、或者被用户删了、标成失效了，就是 None。"""
+        mapping = self.store.get_state(_NOTES_KEY, {})
+        memory_id = mapping.get(key) if isinstance(mapping, dict) else None
+        if not isinstance(memory_id, int):
+            return None
+        row = self.store.get_memory(memory_id)
+        return row if row is not None and row["status"] in ("active", "disputed") else None
+
+    def _note_line(self, key: str) -> str:
+        existing = self._existing_note(key)
+        if existing is None:
+            return f"- {key}（还没有读书笔记）"
+        return f"- {key}（已有读书笔记 #{existing['id']}：{existing['content']}）"
 
     @Slot(int, object)
     def _on_succeeded(self, request_id: int, response) -> None:
@@ -454,8 +611,15 @@ class MemoryConsolidator(QObject):
                 return f"事件 #{event_id} 里没有用户说的话，不能记为「用户明确告知」"
             return None
 
+        # 她读文件的那些事：内容归到读书笔记里，不单独记成一条条
+        reading = {item["id"] for item in events if is_reading(item)} if kind == EXTRACTION else set()
+        folded = 0
+
         def save(item: ExtractedMemory | Experience, origin: str) -> None:
-            nonlocal added, duplicate, rejected, linked
+            nonlocal added, duplicate, rejected, linked, folded
+            if item.source_event_id in reading:
+                folded += 1
+                return
             problem = source_ok(item.source_event_id, item.kind)
             if problem:
                 rejected += 1
@@ -510,12 +674,15 @@ class MemoryConsolidator(QObject):
 
         if not isinstance(data, dict):
             raise ModelOutputError("输出不是 JSON 对象")
-        tasks_added = tasks_finished = 0
+        tasks_added = tasks_finished = reading_notes = 0
         linked = 0
         if kind == EXTRACTION:
             for memory in items("memories", ExtractedMemory):
                 save(memory, "extraction")
             for task in items("tasks", ExtractedTask):
+                if task.source_event_id in reading:
+                    folded += 1  # 文件里写的日子、安排是资料，不是她和用户说好的事
+                    continue
                 problem = source_ok(task.source_event_id, "observed")
                 if problem:
                     rejected += 1
@@ -538,12 +705,55 @@ class MemoryConsolidator(QObject):
                     finished.task_id, finished.status, "记忆整理时判断"
                 ):
                     tasks_finished += 1
+            read = files_read(events)
+            mapping = self.store.get_state(_NOTES_KEY, {})
+            mapping = dict(mapping) if isinstance(mapping, dict) else {}
+            written: set[str] = set()
+            for note in items("reading_notes", ReadingNote):
+                key = file_key(note.file)
+                problem = source_ok(note.source_event_id, "learned")
+                if key not in read:
+                    problem = f"读书笔记写的文件「{key[:60]}」不在这一批她读过的文件里"
+                elif key in written:
+                    problem = "一个文件只记一条读书笔记，多出来的没有采用"
+                if problem:
+                    rejected += 1
+                    notes.append(problem)
+                    continue
+                body = clip_note(note.note)
+                if not body:
+                    rejected += 1
+                    notes.append("读书笔记是空的")
+                    continue
+                name = key.rsplit("/", 1)[-1][:60]
+                old = self._existing_note(key)
+                try:
+                    result = self.store.add_memory(
+                        category="semantic", kind="learned",
+                        content=NOTE_PREFIX.format(name=name) + body,
+                        source_event_id=note.source_event_id, origin="extraction",
+                        importance=note.importance, confidence=NOTE_CONFIDENCE,
+                        replaces=[old["id"]] if old is not None else [], gist=note.gist,
+                    )
+                except MemoryRejected as exc:
+                    rejected += 1
+                    notes.append(str(exc))
+                    continue
+                written.add(key)
+                mapping[key] = result.memory_id
+                reading_notes += 1
+            if written:
+                self.store.set_state(_NOTES_KEY, mapping)
         else:
             for experience in items("experiences", Experience):
                 save(experience, "reflection")
 
         self.store.set_state(_CURSOR[kind], events[-1]["id"])
         parts = [f"新记下 {added} 条", f"重复 {duplicate} 条"]
+        if reading_notes:
+            parts.append(f"读书笔记 {reading_notes} 份")
+        if folded:
+            parts.append(f"读文件得来的 {folded} 条没有单独记（归在读书笔记里）")
         if linked:
             parts.append(f"新连线 {linked} 条")
         if kind == EXTRACTION:

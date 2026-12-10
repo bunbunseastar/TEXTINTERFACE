@@ -4,7 +4,7 @@
 
 An AI character who lives in a text window on your desktop. She has a persistent memory, wakes up on her own when you are quiet, expresses herself through her window (typing, font size and colour, moving and resizing the window, drawing small pictures) and may also choose to stay silent. Not a desktop pet, and not a chatbot.
 
-**Current version: 1.19.0.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
+**Current version: 1.25.1.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
 
 > **Note**: this is a vibe-coded project. All of the code was written by Claude Code and Codex; the author is not a programmer and only describes what they want, tries it out and decides what to keep.
 
@@ -19,6 +19,8 @@ An AI character who lives in a text window on your desktop. She has a persistent
 - **Body language and wishes**: she can pop out in front of your screen (without taking your keyboard, limited per hour, never during do-not-disturb), wiggle, or shout a line in huge letters; when she is bored or happy the program tells her the usual tendencies (never lines). She can ask you for something; dropping a file into that wish's workspace folder gives it to her.
 - **Sleep**: when she is drowsy she can really go to sleep; when and for how long is her own call. Asleep she does not answer and no model is called; your messages wait until she wakes. Shaking, clicking or pressing the window a few times wakes her, and the tray entry 「叫醒她」 (wake her) always does. She recovers much faster than a human and needs no fixed eight hours.
 - **Motion sense**: pressing, dragging and shaking the window leave sensations that build up where you press, spread and fade; long presses wake her; flung windows glide. She reads it as words, never numbers.
+- **Music together (off by default)**: while NetEase Cloud Music, QQ Music or Spotify is playing she knows what song is on and decides herself whether and how to sway her window to the beat; she can look up lyrics and top comments, note what she thinks of a song, have a listening model describe short clips, and skip or pause when you ask her to (NetEase Cloud Music only for now). Each part is switched on in Settings → 「陪听歌」.
+- **Show her your screen**: from the tray you pick a region or a window; every so often the vision model describes it for her. Only you can start and stop it, a marker stays on screen while sharing, and captures are never saved.
 - **Add-ons**: optional features live outside the main program — download, unzip and double-click `安装.cmd` to install one, `卸载.cmd` to uninstall. One add-on, Remote, is available so far; it is not part of the main program and is a separate download on this repository's Releases page.
 - **Plain talk**: a per-model switch against stilted AI-style phrasing: a prompt plus a checker that asks her to rephrase once; the program never rewrites her words.
 - **Computer use (when you grant it)**: read workspace files (PDF, Office, images, video …), set alarms, open a web page for you, lock the screen.

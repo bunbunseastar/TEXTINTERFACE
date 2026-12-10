@@ -33,7 +33,7 @@ from ati.core.protocol import ModelOutputError, extract_json_object
 from ati.llm.base import CancelToken, LLMMessage, LLMProvider, LLMProviderError, LLMRequest, LLMResponse
 from ati.memory.consolidation import _schemas
 from ati.settings.manager import WebSection
-from ati.web.extract import clip, extract_text, tidy
+from ati.web.extract import clip, extract_text, looks_like_challenge, tidy
 from ati.web.fetch import FetchedPage, WebError, fetch_page
 from ati.web.privacy import find_private, find_private_in_url
 from ati.web.search import SearchHit, SearchService, search, service_named
@@ -300,6 +300,11 @@ class WebService(QObject):
                 done(WebOutcome(False, "web_blocked" if blocked else "web_failed", f"网页没有读成：{message}"))
                 return
             page, title, body, clipped = payload
+            if looks_like_challenge(title, body):
+                message = "这个网站先要确认是不是真人在用浏览器（人机验证），程序读不了，也不去绕过"
+                self._log("read", url, purpose, "failed", message, counted=True, event_id=event_id)
+                done(WebOutcome(False, "web_failed", f"网页没有读成：{message}"))
+                return
             if not body.strip():
                 self._log("read", url, purpose, "failed", "网页里没有取出文字", counted=True, event_id=event_id)
                 done(WebOutcome(False, "web_failed", "网页里没有取出文字（可能要运行脚本才显示，或者只有图片）"))

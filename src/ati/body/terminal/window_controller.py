@@ -128,6 +128,10 @@ class TerminalWindowController(WindowController):
         self._leave_maximized()
         self._window.move(int(x), int(y))
 
+    def clear_programmatic_grace(self) -> None:
+        """之后的窗口变化又算用户的了（见 TerminalWindow.clear_programmatic_grace）。"""
+        self._window.clear_programmatic_grace()
+
     def animate_geometry(
         self, x: int, y: int, width: int, height: int, on_finished: Callable[[], None]
     ) -> Callable[[], None]:

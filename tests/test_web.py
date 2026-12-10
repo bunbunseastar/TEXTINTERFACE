@@ -16,7 +16,7 @@ from ati.llm.base import CancelToken, LLMProviderError
 from ati.memory.database import MemoryDatabase, latest_version
 from ati.memory.store import MemoryStore
 from ati.settings.manager import WebSection
-from ati.web.extract import clip, extract_text
+from ati.web.extract import clip, extract_text, looks_like_challenge
 from ati.web.fetch import WebError, decode_text, fetch_page
 from ati.web.privacy import clean_words, find_private, find_private_in_url, valid_id_card
 from ati.web.search import SERVICES, service_named
@@ -124,6 +124,37 @@ def test_extract_text_without_article_and_with_broken_html():
     title, body = extract_text("<html><body><div>第一段<p>第二段<br>第三行</div><script>x</script>")
     assert title == ""
     assert body.split("\n") == ["第一段", "第二段", "第三行"]
+
+
+def test_extract_text_does_not_lose_an_article_wrapped_in_a_share_element():
+    # zenodo 的样子：整页正文包在一个 id 里带 share 的 <span> 里（没有闭合）
+    article = "<h1>水母游泳的发育</h1>" + "<p>" + "伞缘神经环的电活动记录。" * 30 + "</p>"
+    markup = f'<html><body><main id="main"><span id="detail-share-btn-require-link-expiration">{article}</main></body></html>'
+    _title, body = extract_text(markup)
+    assert "伞缘神经环的电活动记录" in body and len(body) > 200
+    # 真的分享按钮照旧去掉
+    normal = f'<html><body><article>{article}<div class="share">分享到微博</div></article></body></html>'
+    assert "分享到微博" not in extract_text(normal)[1]
+
+
+def test_extract_text_falls_back_to_the_page_description():
+    markup = ('<html><head><title>论文</title><meta name="description" content="这篇论文记录了海月水母幼体的游泳节律。">'
+              '<meta property="og:description" content="另一个简介"></head><body><div id="app"></div><script>x()</script></body></html>')
+    title, body = extract_text(markup)
+    assert title == "论文"
+    assert body == "（网页自己带的简介）\n这篇论文记录了海月水母幼体的游泳节律。"
+    # 正文够多时不加简介
+    long = markup.replace('<div id="app"></div>', "<p>" + "正文。" * 100 + "</p>")
+    assert "网页自己带的简介" not in extract_text(long)[1]
+
+
+def test_challenge_pages_are_recognised():
+    assert looks_like_challenge("Client Challenge", "A required part of this site couldn't load.")
+    assert looks_like_challenge("Just a moment...", "")
+    assert looks_like_challenge("", "Please enable JavaScript and cookies to continue")
+    assert not looks_like_challenge("Aurelia aurita - Wikipedia", "海月水母是一种钵水母。")
+    # 讲人机验证的长文章不算
+    assert not looks_like_challenge("如何做网站", "checking your browser 是什么意思。" + "解释。" * 800)
 
 
 def test_clip():
@@ -330,6 +361,15 @@ def test_fetch_page_refuses_files_and_errors(fake_server):
     assert caught.value.kind == "blocked"
 
 
+def test_fetch_page_explains_bot_checks(fake_server):
+    fake_server.add(html_reply("验证", status=403, headers={"cf-mitigated": "challenge"}))
+    with pytest.raises(WebError, match="人机验证"):
+        fetch_page("http://news.example.com/a", resolve=public, opener_factory=via(fake_server))
+    fake_server.add(html_reply("不行", status=403))
+    with pytest.raises(WebError, match="不让程序读"):
+        fetch_page("http://news.example.com/b", resolve=public, opener_factory=via(fake_server))
+
+
 def test_fetch_page_size_limit_and_charset(fake_server):
     big = "<p>" + "很长的网页。" * 50_000 + "</p>"
     fake_server.add(html_reply(big))
@@ -515,6 +555,15 @@ def test_read_budget_and_failures(web, fake_server, wait_until):
     assert outcome.code == "web_budget"
     assert [row["status"] for row in log_rows(web)] == ["ok", "failed", "budget"]
     assert web.usage() == (0, 2)
+
+
+def test_challenge_page_is_a_failed_read_not_a_blank_page(web, fake_server, wait_until):
+    fake_server.add(html_reply("<html><head><title>Client Challenge</title></head><body>"
+                               "<p>A required part of this site couldn’t load.</p></body></html>"))
+    web.state["provider"] = ScriptedProvider(DIGEST)
+    outcome = run(web, wait_until, "read", "http://a.example.com/1", "")
+    assert outcome.code == "web_failed" and "人机验证" in outcome.message
+    assert [row["status"] for row in log_rows(web)] == ["failed"]
 
 
 def test_bad_digest_is_not_passed_on(web, fake_server, wait_until):

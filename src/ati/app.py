@@ -132,10 +132,15 @@ from ati.settings.web_store import (
     InterfaceStore,
     LearningStore,
     MotionStore,
+    MusicStore,
+    ScreenStore,
     PlainTalkStore,
     WebStore,
 )
 from ati.addons import AddonManager, default_dirs as default_addon_dirs
+from ati.music.service import MUSIC_FOLLOW_UP_ACTIONS, MusicService, register_music_actions
+from ati.music.taste import SongNotes
+from ati.screen.service import NO_VISION, ScreenShare, Target
 from ati.learning.actions import register_learning_actions
 from ati.learning.book import LearningBook
 from ati.learning.worker import LearningWorker, learning_sections
@@ -253,6 +258,26 @@ def as_shown_in_window(rows: list[dict]) -> list[dict]:
     return rows
 
 
+def _window_grabber():
+    """屏幕分享截窗口用的（只在 Windows 上有）。"""
+    if sys.platform != "win32":
+        return None
+    from ati.screen.capture import WindowGrabber
+
+    try:
+        return WindowGrabber()
+    except (OSError, AttributeError) as exc:
+        log.warning("屏幕分享：截不了窗口：%s", exc)
+        return None
+
+
+def _share_marker():
+    """屏幕分享开着时屏幕上的框和「她在看 … 停」那一条。"""
+    from ati.screen.ui import ShareMarker
+
+    return ShareMarker()
+
+
 class AtiApplication(QObject):
     """把身体、托盘、模型后端、动作系统和角色核心组装在一起，并负责有序退出。"""
 
@@ -342,6 +367,43 @@ class AtiApplication(QObject):
             self.body, do_not_disturb=lambda: self.scheduler.status().dnd_until is not None, parent=self
         )
         register_body_language_actions(self.registry, self.pop_out_stage)
+        # 陪听歌（P22，1.20.0）：「设置」→「陪听歌」里保存的叠加在 app.toml 的 [music] 上；默认关着。
+        # 事件总线、调度器、睡觉都在下面才建，用的时候才问它们
+        self.music_store = MusicStore(settings.data_dir)
+        self.music_settings = self.music_store.apply(settings.app.music)
+        self.music = MusicService(
+            lambda: self.music_settings,
+            self.body,
+            publish=lambda event: self.events.publish(event),
+            not_now=self._music_not_now,
+            popped_out=lambda: self.pop_out_stage.is_out,
+            can_sway=lambda: self.permissions.is_enabled("sway_to_music"),
+            can_look_up=lambda: self.permissions.is_enabled("look_up_song"),
+            can_note=lambda: self.permissions.is_enabled("note_song"),
+            # 第四步（1.24.0）：只有在回用户发来的话的那一轮才能切歌、暂停
+            asking_turn=self._asking_turn,
+            listening_provider=self._listening_provider,
+            parent=self,
+        )
+        register_music_actions(self.registry, self.music)
+        self.body.window.frame_grabbed.connect(self.music.stage.grabbed)
+        # 屏幕分享（P23，1.25.0）：只有用户能开（托盘菜单、「设置」→「屏幕分享」）；看图用「看图」模型
+        self.screen_store = ScreenStore(settings.data_dir)
+        self.screen_settings = self.screen_store.apply(settings.app.screen)
+        self.screen = ScreenShare(
+            lambda: self.screen_settings,
+            publish=lambda event: self.events.publish(event),
+            not_now=self._screen_not_now,
+            vision_provider=self._vision_provider,
+            notify=self._notify_user,
+            grabber=_window_grabber(),
+            marker_factory=_share_marker,
+            usage_path=settings.data_dir / "screen_looks.json",
+            parent=self,
+        )
+        self._screen_picker = None
+        #: 「选一个窗口」的列表（1.25.1：不挡别的窗口，同时只开一个）
+        self._screen_chooser = None
         # 长期记忆：数据库打不开时，这一次不用记忆，程序照常运行
         self.memory_db: MemoryDatabase | None = None
         self.memory_store: MemoryStore | None = None
@@ -376,6 +438,8 @@ class AtiApplication(QObject):
         self._wake_action: QAction | None = None
         self.emotion_page = None
         self.motion_page = None
+        self.music_page = None
+        self.screen_page = None
         #: 她想要的东西（P16）：清单记在记忆库里，所以要开着长期记忆
         self.wishes: WishService | None = None
         self.wishes_page = None
@@ -454,6 +518,7 @@ class AtiApplication(QObject):
                 lambda: self.settings.app.rest,
                 available=lambda: self.permissions.is_enabled(GO_TO_SLEEP),
                 notify=lambda text: self.body.show_notice(text),
+                names=lambda: (self.memory_settings.user_name,),
                 parent=self,
             )
             self.emotion.rest = self.slumber.rest_mode
@@ -461,6 +526,9 @@ class AtiApplication(QObject):
             register_sleep_action(self.registry, self.slumber)
             # 程序关着的那段时间算进去；关了很久就有点孤单、难过（她是睡着时被关掉、现在还没到醒的时间，就不算）
             self.emotion.on_startup(asleep=saved_asleep(self.memory_store, time.time()))
+            # 陪听歌第三步（1.23.0）：她对歌的看法记在记忆库里
+            store_for_notes = self.memory_store
+            self.music.notes = SongNotes(lambda: store_for_notes.conn)
             self.wishes = WishService(
                 # 每个人设一个工作区（记忆库也是每个人设一份，收到过哪些文件记在记忆库里）
                 self.memory_store, settings.root / WORKSPACE_DIR / self.character_id,
@@ -555,6 +623,7 @@ class AtiApplication(QObject):
             # 查询类动作的结果要在下一次事件里才看到：自主醒来时用了它们，很快再叫醒她一次
             follow_up_actions=(FOLLOW_UP_ACTIONS if self.memory is not None else frozenset())
             | frozenset(ENVIRONMENT_ACTION_NAMES)
+            | MUSIC_FOLLOW_UP_ACTIONS
             | (COMPUTER_FOLLOW_UP_ACTIONS if self.computer is not None else frozenset()),
             # 上网要好几步（搜索 → 读网页 → 再读一个）：结果醒来之后接着用，还可以再这样醒来几次（有上限）
             # 读文件也一样：长文件一段一段接着读
@@ -636,7 +705,8 @@ class AtiApplication(QObject):
             history_window=self.history.window,
             body_status=self.pop_out_stage.describe_for_model,
             feel_status=self.body.describe_feel,
-            extra_sections=self.addons.context_sections,
+            music_status=self.music.describe_for_model,
+            extra_sections=lambda: [("屏幕分享", self.screen.describe_for_model()), *self.addons.context_sections()],
             extra_system=lambda: self.plain_talk_text if self.plain_talk_on() else "",
         )
         self.agent = Agent(
@@ -650,6 +720,7 @@ class AtiApplication(QObject):
             observations=self.scheduler.take_pending,
             prepare=self.recollection.prepare if self.semantic is not None else None,
             plain_talk=PlainTalkGuard(lambda: self.plain_talk_settings, self.plain_talk_on),
+            reminder=self.slumber.only_said_note if self.slumber is not None else None,
             sleep_gate=self.slumber.hold if self.slumber is not None else None,
             message_filter=self.addons.filter_message,
             parent=self,
@@ -727,6 +798,7 @@ class AtiApplication(QObject):
         self._dnd_actions: list[QAction] = []
         if self.tray is not None:
             self._build_autonomy_menu()
+            self._build_screen_menu()
             self._backend_menu = self.tray.add_menu("模型后端")
             self._build_backend_menu()
             if self.slumber is not None:
@@ -889,6 +961,11 @@ class AtiApplication(QObject):
                          "她收到的东西在里面的「收到的」文件夹里。" if not self.computer_settings.workspace.strip() else
                          "用户给了你一个文件夹（工作区），可以用 list_files 看里面有什么、用 read_file 读。")
             lines.append(self.computer.usage_text())
+            if self.memory_settings.enabled and self.memory_settings.consolidate:
+                lines.append("读文件读到的内容不用一条条 remember：你读完以后，程序会在你空闲时把每个文件整理成一条读书笔记，"
+                             "留在你的长期记忆里。你想自己记，也是一个文件记一条，写你读下来的整体印象和想法。")
+            elif self.memory_settings.enabled:
+                lines.append("读文件读到的内容想记下来的话，一个文件记一条，写你读下来的整体印象和想法，不用把里面的内容一条条拆开记。")
         if self.permissions.is_enabled("set_alarm") or self.permissions.is_enabled("cancel_alarm"):
             try:
                 pending = self.alarms.describe_for_model()
@@ -907,6 +984,22 @@ class AtiApplication(QObject):
         if chosen is None:
             return None
         provider = create_provider(models, chosen, secrets=self.secrets, role="vision")
+        return None if provider.type_name == "mock" else provider
+
+    def _asking_turn(self) -> int | None:
+        """这一轮是在回用户发来的话：返回这一轮的编号；不是（她自己醒来、换歌提醒……）时返回 None。"""
+        turn = self.agent.current_turn
+        if turn is None or not turn.texts:
+            return None
+        return turn.number
+
+    def _listening_provider(self):
+        """「听歌」用的模型后端（1.22.0）：只用模型配置里给「听歌」选的（对话的模型不一定能听声音）。没选时返回 None。"""
+        models = self.settings.models
+        chosen = models.role_provider("listening")
+        if chosen is None:
+            return None
+        provider = create_provider(models, chosen, secrets=self.secrets, role="listening")
         return None if provider.type_name == "mock" else provider
 
     def _ask_user(self, title: str, text: str, done) -> None:
@@ -1039,6 +1132,156 @@ class AtiApplication(QObject):
         self.body.window.set_motion(section)
         log.info("运动感知设置已保存：%s", "开着" if section.enabled else "关着")
         return None
+
+    def _music_not_now(self) -> str | None:
+        """陪听歌：现在不叫她、不晃的原因（暂停、免打扰、睡着）。"""
+        if self.body.is_paused:
+            return "用户暂停了你"
+        if self.scheduler.do_not_disturb:
+            return "用户开着免打扰"
+        if self.slumber is not None and self.slumber.asleep:
+            return "你睡着了"
+        return None
+
+    def shake_window(self, strength: int) -> bool:
+        """窗口抖一阵（1.21.0，给附加包用，见 AddonHost.shake_window）。暂停、免打扰、睡着、弹出来挡着、
+        窗口没显示或最大化时不抖。幅度最多 MAX_SHAKE_PX 像素。返回抖没抖。"""
+        if self._music_not_now() or self.pop_out_stage.is_out:
+            return False
+        return self.music.stage.shake(strength)
+
+    # ---- 屏幕分享（P23，1.25.0） ----
+
+    def _screen_not_now(self) -> str | None:
+        """屏幕分享：现在不看的原因（暂停、免打扰、睡着、自主活动关着）。不看就不花钱。"""
+        reason = self._music_not_now()
+        if reason:
+            return reason
+        if not self.scheduler.settings.enabled:
+            return "自主活动关着"
+        return None
+
+    def _notify_user(self, text: str) -> None:
+        """在托盘那里提示用户一句（没有托盘时只记日志）。"""
+        if self.tray is not None:
+            self.tray.tray.showMessage(self.settings.app.app.name, text)
+        log.info("提示用户：%s", text)
+
+    def _build_screen_menu(self) -> None:
+        assert self.tray is not None
+        menu = self.tray.add_menu("给她看屏幕")
+        # 托盘菜单是 Windows 自己的菜单：等它收起来再弹东西（1.25.1）
+        menu.addAction("圈一块区域…").triggered.connect(
+            lambda _checked=False: QTimer.singleShot(0, self.pick_screen_region))
+        menu.addAction("选一个窗口…").triggered.connect(
+            lambda _checked=False: QTimer.singleShot(0, self.pick_screen_window))
+        menu.addSeparator()
+        stop = menu.addAction("停")
+        stop.triggered.connect(lambda _checked=False: self.screen.stop())
+        stop.setEnabled(False)
+        self.screen.changed.connect(lambda: stop.setEnabled(self.screen.sharing))
+
+    def _screen_message(self, text: str) -> None:
+        """屏幕分享的提示：浮在最前面，不挡别的窗口（1.25.1：挡着的提示框藏在别的窗口后面时，她的窗口会点不动）。"""
+        box = QMessageBox(QMessageBox.Icon.Information, "给她看屏幕", text)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
+        box.raise_()
+        box.activateWindow()
+
+    def _start_screen(self, target: Target) -> None:
+        problem = self.screen.start(target)
+        if problem:
+            self._screen_message(problem)
+
+    def pick_screen_region(self) -> None:
+        """用户要圈一块区域给她看。"""
+        from ati.screen.ui import RegionPicker
+
+        if self.screen.vision_ready() is None:
+            self._screen_message(NO_VISION)
+            return
+        if self._screen_picker is not None:
+            return
+        if self._screen_chooser is not None:
+            self._screen_chooser.close()
+        picker = RegionPicker()
+        self._screen_picker = picker
+
+        def done(rect=None) -> None:
+            self._screen_picker = None
+            picker.deleteLater()
+            if rect is not None:
+                self._start_screen(Target(rect=rect))
+
+        picker.picked.connect(done)
+        picker.cancelled.connect(done)
+        picker.start()
+
+    def pick_screen_window(self) -> None:
+        """用户要选一个窗口给她看。"""
+        from ati.screen.ui import WindowChooser
+
+        if self.screen.vision_ready() is None:
+            self._screen_message(NO_VISION)
+            return
+        if self._screen_chooser is not None:
+            # 已经开着一个（可能被挡在后面）：提到最前面，不再开第二个
+            self._screen_chooser.raise_()
+            self._screen_chooser.activateWindow()
+            return
+        if self._screen_picker is not None:
+            return
+        grabber = self.screen._grabber
+        if grabber is None:
+            self._screen_message("这台电脑上列不出窗口（只在 Windows 上能选窗口）。")
+            return
+        # 1.25.1：不用 exec()——挡着的列表藏在别的窗口后面时，她的窗口和「停」都会点不动
+        chooser = WindowChooser(grabber.windows())
+        self._screen_chooser = chooser
+
+        def chosen() -> None:
+            info = chooser.chosen()
+            if info is not None:
+                self._start_screen(Target(window=info))
+
+        def closed() -> None:
+            if self._screen_chooser is chooser:
+                self._screen_chooser = None
+
+        chooser.accepted.connect(chosen)
+        chooser.finished.connect(lambda _result: closed())
+        chooser.destroyed.connect(lambda _obj=None: closed())
+        chooser.show()
+        chooser.raise_()
+        chooser.activateWindow()
+
+    def save_screen_settings(self, section) -> str | None:
+        """「设置」→「屏幕分享」里点了保存：写进 data/screen.json，立刻生效。返回出错的原因。"""
+        problem = None
+        try:
+            self.screen_store.save(section, self.settings.app.screen)
+        except OSError as exc:
+            log.error("保存屏幕分享设置失败：%s", exc)
+            problem = f"这次用上了，但没有记下来：{exc}"
+        self.screen_settings = section
+        log.info("屏幕分享设置已保存")
+        return problem
+
+    def save_music_settings(self, section) -> str | None:
+        """「设置」→「陪听歌」里点了保存：写进 data/music.json，立刻生效。返回出错的原因。"""
+        problem = None
+        try:
+            self.music_store.save(section, self.settings.app.music)
+        except OSError as exc:
+            log.error("保存陪听歌设置失败：%s", exc)
+            problem = f"这次用上了，但没有记下来：{exc}"
+        self.music_settings = section
+        self.music.start()
+        log.info("陪听歌设置已保存：%s", "开着" if section.enabled else "关着")
+        return problem
 
     def save_agent_settings(self, section) -> str | None:
         """「设置」→「对话长度」里点了保存：写进 data/agent.json，下一次请求开始生效。返回出错的原因。"""
@@ -1649,6 +1892,26 @@ class AtiApplication(QObject):
                 save=self.save_computer_settings,
             )
             window.add_page("电脑", self.computer_page)
+        from ati.dev.music_page import MusicPage
+
+        self.music_page = MusicPage(
+            self.music,
+            settings=lambda: self.music_settings,
+            defaults=self.settings.app.music,
+            save=self.save_music_settings,
+        )
+        window.add_page("陪听歌", self.music_page)
+        from ati.dev.screen_page import ScreenPage
+
+        self.screen_page = ScreenPage(
+            self.screen,
+            settings=lambda: self.screen_settings,
+            defaults=self.settings.app.screen,
+            save=self.save_screen_settings,
+            pick_region=self.pick_screen_region,
+            pick_window=self.pick_screen_window,
+        )
+        window.add_page("屏幕分享", self.screen_page)
         self.capability_page = CapabilityPage(
             self.capabilities,
             available=self.capability_available,
@@ -1967,6 +2230,8 @@ class AtiApplication(QObject):
         if self.alarms is not None:
             # 闹钟：错过了的告诉她，之后等下一个
             self.alarms.start()
+        # 陪听歌：开着才去读在放什么
+        self.music.start()
         if self.memory_store is not None:
             # 上一次运行最后还没压进摘要的交流，在后台压进去
             self.history.catch_up(self.memory_store.session_id)
@@ -2006,6 +2271,10 @@ class AtiApplication(QObject):
         self.runner.shutdown()
         # 弹出来挡着屏幕时退出：先放回原来的大小和位置，下次打开不会是那么大
         self.pop_out_stage.go_back_now()
+        # 屏幕分享开着时退出：停下来，收起框和那一条
+        self.screen.shutdown()
+        # 跟着歌晃的时候退出：放回开始晃时的位置，停掉读歌名的后台线程
+        self.music.shutdown()
         self.addons.shutdown()
         self._close_memory()
         if self.model_page is not None:

@@ -108,6 +108,20 @@ class LLMImage(BaseModel):
         return f"data:{self.media_type};base64,{self.data}"
 
 
+class LLMAudio(BaseModel):
+    """消息里附带的一段声音（1.22.0「听歌」）。只有用户消息可以带声音。"""
+
+    model_config = ConfigDict(frozen=True)
+
+    format: Literal["wav"] = "wav"
+    #: base64 编码的声音文件内容
+    data: str = Field(min_length=1)
+
+
+#: 后端听不了声音时的说法
+NO_AUDIO = "这个模型后端听不了声音：请在「模型配置」里给「听歌」选一个能听声音的模型（比如 Gemini）"
+
+
 class LLMMessage(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -115,6 +129,8 @@ class LLMMessage(BaseModel):
     content: str
     #: 附带的图片（只用于「看图」；要选能看图的模型）
     images: tuple[LLMImage, ...] = ()
+    #: 附带的声音（只用于「听歌」；要选能听声音的模型，现在只有 OpenAI 兼容的接口能带）
+    audios: tuple[LLMAudio, ...] = ()
 
 
 class LLMRequest(BaseModel):

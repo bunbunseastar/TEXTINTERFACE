@@ -163,12 +163,20 @@ KEPT_RESULTS: dict[str, tuple[str, ...]] = {
     "pop_out": ("mode", "width", "height", "seconds"),
     "pop_back": ("went_back",),
     "pin_window": ("on", "changed"),
+    "sway_to_music": ("style", "amplitude", "switched"),
+    "stop_swaying": ("was_swaying",),
+    "note_song": ("title", "feeling", "words"),
+    "control_music": ("command", "pressed", "confirmed"),
     "minimize": ("changed",),
     "restore": ("changed",),
     "hide_window": ("changed",),
     "show_window": ("changed",),
     "shout": ("size",),
     "go_to_sleep": ("minutes", "until", "already_asleep"),
+}
+#: 只为整理记忆留下的动作结果（不放回窗口）：她读文件时拿到的摘录，读完以后要合成一份读书笔记
+KEPT_FOR_MEMORY: dict[str, tuple[str, ...]] = {
+    "read_file": ("kind", "title", "part", "parts", "summary", "description"),
 }
 _SHOWN_ACTIONS = _INTERACTIVE_ACTIONS + tuple(KEPT_RESULTS) + ("set_font_size", "set_text_color")
 _SHOWN_SQL = ", ".join(f"'{name}'" for name in _SHOWN_ACTIONS)
@@ -305,11 +313,24 @@ class MemoryStore:
                 elif result.action in KEPT_RESULTS and data:
                     # 窗口动作实际生效的样子（例如被限制之后真正的大小），聊天记录里照着写
                     params = {**params, "result": {key: data[key] for key in KEPT_RESULTS[result.action] if key in data}}
+                elif result.ok and result.action in KEPT_FOR_MEMORY and data and isinstance(params, dict):
+                    params = {**params, "result": {key: data[key] for key in KEPT_FOR_MEMORY[result.action] if data.get(key)}}
                 self.conn.execute(
                     "INSERT INTO action_history (at, event_id, action, params, status, code, message) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (finished_at, event_id, result.action, json.dumps(params, ensure_ascii=False), result.status, result.code, result.message),
                 )
         return event_id
+
+    def last_action(self, actions: Iterable[str]) -> dict[str, Any] | None:
+        """这几种动作里最近做的那一次（at、action、params、status）。没有做过就是 None。"""
+        names = tuple(actions)
+        if not names:
+            return None
+        marks = ", ".join("?" for _ in names)
+        row = self.conn.execute(
+            f"SELECT at, action, params, status FROM action_history WHERE action IN ({marks}) ORDER BY id DESC LIMIT 1", names
+        ).fetchone()
+        return dict(row) if row is not None else None
 
     def event_exists(self, event_id: int) -> bool:
         return self.conn.execute("SELECT 1 FROM events WHERE id = ?", (event_id,)).fetchone() is not None

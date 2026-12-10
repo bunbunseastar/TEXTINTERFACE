@@ -1,5 +1,100 @@
 # 版本变更记录 / Changelog
 
+## [1.25.1] · 屏幕分享：开了以后她的窗口打不了字 / Screen sharing locked her window
+
+- 修：从托盘「选一个窗口…」时，列表常常藏在别的窗口后面；再点一次就开出第二个，在第二个里选好以后，第一个还藏着，把她的窗口和「停」那一条都锁住了，停了也不行。现在这个列表不锁别的窗口、一直浮在最前面、同时只开一个；屏幕分享的提示也不锁别的窗口。
+
+English: fixed the window picker for screen sharing hiding behind other windows when opened from the tray; opening it twice left an invisible dialog that blocked her window and the stop button. The picker is now non-modal, stays on top and only one can be open.
+
+## [1.25.0] · 屏幕分享 / Screen sharing
+
+- 新增：托盘菜单「给她看屏幕」→「圈一块区域…」或「选一个窗口…」（也在「设置」→「屏幕分享」）。**只有你能开**，她没有开、停的动作。选窗口时只截那个窗口自己，被挡着也不会截到挡在上面的东西；最小化时不看，关掉就停。
+- 开着时你选的那一块围一圈橙色的框，屏幕上方一条显示看了几眼、下一眼还有几秒、还剩几分钟，带「停」按钮。框和那一条截屏时看不见（Windows 10 2004 起）。
+- 每隔一段（默认 60 秒，最短 20 秒）截一张，交给「模型配置」里给「看图」选的模型，在没有任何动作可用的情况下描述；她看到的是描述，标明只是资料。画面和上一眼几乎一样时不看；她暂停、免打扰、睡着、自主活动关着时不看。每天最多几眼（默认 200）、一次最长多久（默认 60 分钟），到了自己停。
+- 截图只在内存里，不存盘、不进日志。设置在 `config/app.toml` 的 `[screen]`。
+- 没有用真实的「看图」模型看过真的屏幕。
+
+English: screen sharing. From the tray (「给她看屏幕」) you can show her a region of the screen or one window; only you can start or stop it. An orange frame and a bar with a stop button are shown while sharing (both hidden from captures on Windows 10 2004+). Every 60 s by default a capture is described by the vision model chosen in the model settings, with no actions available; she only sees the description. Unchanged frames are skipped; limits per day and per session apply. Captures are never written to disk or logs. Not yet checked with a real vision model on a real screen.
+
+## [1.24.0] · 陪听歌：你叫她时切歌、暂停 / She can skip or pause when you ask
+
+- 新动作 `control_music`：下一首、上一首、暂停、接着放。**只有她回你的话的那一轮能用**（她自己醒来的那些轮程序直接拒绝），你说一次话最多按 3 下。要在「设置」→「陪听歌」里打开「替你切歌、暂停」（默认关）。
+- 现在只会切**网易云音乐**：按的是网易云自己的全局快捷键（网易云「设置」→「快捷键」里要勾「启用全局快捷键」；改过组合键的在设置页里改成一样的）。按之前查这个键确实有程序登记着、你没按着 Ctrl/Alt/Shift/Win；按了看歌名或声音变没变。
+
+English: new `control_music` action (next, previous, pause, resume), only usable in the turn where she answers your own message, off by default. For now it only controls NetEase Cloud Music, through that player's own global hotkeys (enable them in the player).
+
+## [1.23.0] · 陪听歌：歌词、热评、她的口味 / Lyrics, top comments, her taste
+
+- 新动作 `look_up_song`：查网易云上正在放的这一首的歌词（有翻译的一起给）和热评（最多 6 条，不留评论人的名字）。要在「设置」→「陪听歌」里打开（默认关；打开后会把歌名、歌手发给网易云的网站），一天最多 30 次。歌名、歌手都对得上才算找到，不拿翻唱冒充。
+- 新动作 `note_song`：她给这一首记「爱听 / 还行 / 听不下去 / 说不准」和一句自己的话，以后放到这首会告诉她。口味是她一首一首记出来的，程序不替她评价。
+- 记忆库升到第 12 版（升级前自动备份）。
+
+English: `look_up_song` fetches lyrics (with translation) and up to 6 top comments for the current song from NetEase Cloud Music's public web API (off by default, 30 per day); `note_song` lets her record her own opinion of a song, shown to her next time it plays. Memory database version 12.
+
+## [1.22.0] · 陪听歌：真的听 / Really listening
+
+- 「设置」→「陪听歌」→「让她真的听」（默认关）：用 Windows 的「只录某一个程序」（Windows 10 2004 起）录网易云音乐、QQ音乐、Spotify **自己**放出的声音，别的程序和麦克风录不到。只在内存里留最近 40 秒，不存、不进日志。
+- 跟着晃的拍子按真的声音来对；拍子估得更准、更稳，超过 150 拍的快歌按半拍晃。
+- 「模型配置」里多了一个用途「听歌」：选了能听声音的模型（比如 Gemini）时，一首歌听几小段，由它在没有任何动作可用的情况下描述听到了什么，她看到的是描述。
+
+English: optional per-process audio capture of the three supported players only (Windows 10 2004+, kept in memory, never saved) for beat tracking, and an optional "listening" model (e.g. Gemini) that describes short clips for her.
+
+## [1.21.0] · 陪听歌：新的晃法 / New ways to sway
+
+- 新的晃法：左右轻轻摇、横着画八字、荡秋千、慢慢画椭圆、爵士摇摆、慢慢转着圈飘；拍点上落到一边。一秒 60 帧，开始和停下都是慢慢的。去掉了「上下点头」「跟着鼓点弹」。挑哪种由她。
+- 附加包可以用的新入口 `shake_window`（窗口一下一下地抖一阵）。
+
+English: smoother sway patterns timed to the beat (figure eight, swing, ellipse, jazz and more), and a new `shake_window` entry point for add-ons.
+
+## [1.20.2] · 读网页 / Reading web pages
+
+- 修：有的网站正文被当成分享按钮整个扔掉；取出的字太少时再取一遍，还少就附上网页自己带的简介。
+- 人机验证页不再当成读成了，告诉她这个网站要先确认是不是真人，程序读不了、也不去绕过。403 说清楚是网站不让程序读。
+
+English: better main-text extraction, bot-check pages are reported as not readable (never bypassed), clearer HTTP 403 messages.
+
+## [1.20.1] · 陪听歌：网易云读不到 / NetEase Cloud Music not detected
+
+- 网易云音乐 3.1 不把歌报给 Windows 的媒体控制。现在媒体控制里没有时，找网易云、QQ音乐、Spotify 自己程序的窗口，只读窗口标题（别的程序的窗口连标题都不读）。这样读到的看不出在放还是暂停，她会知道。
+
+English: when the player does not report to Windows media controls (NetEase Cloud Music 3.1), the song is read from the window title of the three supported players only.
+
+## [1.20.0] · 陪听歌 / Music together
+
+- 新增「设置」→「陪听歌」（**默认关**）：网易云音乐、QQ音乐、Spotify 放歌时，从 Windows 的「媒体控制」读歌名、歌手、在放还是暂停（别的软件报的不读）。换歌放够 12 秒时告诉她一次，她每次想事情时也看得到「在放的歌」。
+- 新动作 `sway_to_music`、`stop_swaying`（L3「窗口身体」）：跟不跟着晃、怎么晃、晃多大由她定（不超过你设的上限）。跟着系统音量表的起伏找拍子，越响晃得越开。你按住标题栏或边框、暂停她、开免打扰、她睡着时马上停，窗口回到原处。
+- 已有的 `permissions.toml` 没有新动作：「能力」页会出现「允许新动作」按钮。
+
+English: Music together (off by default). While NetEase Cloud Music, QQ Music or Spotify is playing, she is told what song is on (read from Windows media controls, other apps ignored), and can choose to sway her window to the beat (`sway_to_music` / `stop_swaying`, L3). Grabbing the window, pausing her, do-not-disturb or sleep stop it at once.
+
+## [1.19.3] · 日记漏写、打开「设置」卡 / Missed diaries, slow settings window
+
+- 修：夜里要写日记时，当天整理记忆的次数可能已经在半夜被用光，日记就跳过了，一连几天都没有。现在平时的自动整理会给夜里留 5 次；漏了的日子按天补写（一次最多 3 篇）；没写成的过一个小时再试（一天最多 3 次）。凌晨写的日记标的是前一天。
+- 修：记录多了以后打开「设置」很卡（「记忆」页可能要两分钟）。表格改成一次填满；记忆库升到第 11 版，加了按事件找消息和动作的索引（升级前自动备份，不改数据）。
+- 没有用真实模型验证过补写的日记。
+
+English: fixed diaries being skipped for days when the daily memory-consolidation calls were already used up after midnight (daytime consolidation now leaves 5 calls for the nightly diary, missed days are written one diary per day, at most 3 per night, and a failed diary is retried an hour later). Fixed the settings window becoming very slow with a large memory database (tables are filled in one pass; memory database version 11 adds indexes, with an automatic backup first and no data changes). Catch-up diaries have not been checked with a real model.
+
+## [1.19.2] · 读文件：一个文件一份读书笔记 / One reading note per file
+
+- 改：她读工作区里的文件以后，一个文件只留一份读书笔记（讲了什么、她的印象和想法，最多 420 字），不再把里面的内容一条条拆开记成很多条记忆。接着读、重读同一个文件，改的是同一份。
+- 改：读文件不再催着程序整理记忆。以前读一篇长文章中间会整理好几次，一天的整理次数很快用完；现在等她读完、停下来几分钟再整理一次。
+- 修：每一轮经历在记忆库里被多记了一件空的事，所以「攒够 8 件就整理」其实 4 轮就到。现在是真的 8 轮。
+- 已经记下的零散记忆不会自动清理，可以在「设置」→「记忆」里自己删。
+- 没有用真实模型验证过笔记写得好不好。不改数据库的结构。
+
+English: after she reads a file from the workspace, the program now keeps one reading note per file (what it is about and what she made of it, up to 420 characters) instead of many separate memories, and reading no longer uses up the daily memory-consolidation calls: consolidation waits until she has stopped reading. Also fixed: each turn used to be recorded twice (once empty), so consolidation ran twice as often as intended. Memories already stored are not cleaned up automatically. Note quality has not been checked with a real model.
+
+## [1.19.1] · 说了去睡，就真的去睡 / Saying "going to sleep" now leads to sleep
+
+- 修：她有时只在话里说「去睡了」，却没有用「去睡」的动作（`go_to_sleep`），程序就当她还醒着，困意不掉。现在这种时候，这次输出先不执行，程序把这件事告诉她，让她重新输出一次：真的要睡就带上动作，不打算睡就原样再说一遍。睡不睡还是她自己定，程序不替她去睡。
+- 这种时候多调用一次模型，一轮最多一次；重新输出没成就用原来那次。程序只认得出最常见的说法，认不出的和以前一样。
+- 「自己去睡觉」没开放时，会告诉她现在不能真的去睡。
+- 新设置：`config/app.toml` 的 `[rest]` 里 `remind_when_only_said`（默认开），不想多这一次调用可以关掉。
+- 真实模型只验证过一次（DeepSeek）：被告诉之后它带上了动作、睡着了。别的模型没有跑过。不改数据库。
+
+English: when the character says she is going to sleep but leaves out the `go_to_sleep` action, the program now tells her so (as a plain fact) and lets her answer once more before anything is shown. Whether she sleeps is still her decision. It costs one extra model call in that case and can be turned off with `remind_when_only_said = false` under `[rest]`.
+
 ## [1.19.0] · 附加包 / Add-ons
 
 - 新增「附加包」：想要才装的功能放在主程序外面。下载附加包的压缩包，整个解压出来，双击里面的「安装.cmd」，再把程序退出重开就装上了；双击「卸载.cmd」就卸了（不需要 Python）。也可以自己把附加包的文件夹放进数据文件夹的 `addons` 里（或者程序文件夹的 `addons`），删掉那个文件夹就是卸。见使用说明的「附加包」。

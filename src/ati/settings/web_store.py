@@ -22,7 +22,9 @@ from ati.settings.manager import (
     InterfaceSection,
     LearningSection,
     MotionSection,
+    MusicSection,
     PlainTalkSection,
+    ScreenSection,
     WebSection,
 )
 from ati.settings.model_choices import write_text_atomically
@@ -140,3 +142,19 @@ class MotionStore(SectionStore):
     FILENAME = "motion.json"
     SECTION = MotionSection
     LABEL = "运动感知设置"
+
+
+class ScreenStore(SectionStore):
+    """data/screen.json：「设置」→「屏幕分享」里保存的设置。P23，1.25.0。"""
+
+    FILENAME = "screen.json"
+    SECTION = ScreenSection
+    LABEL = "屏幕分享设置"
+
+
+class MusicStore(SectionStore):
+    """data/music.json：「设置」→「陪听歌」里保存的设置。P22，1.20.0。"""
+
+    FILENAME = "music.json"
+    SECTION = MusicSection
+    LABEL = "陪听歌设置"

@@ -612,6 +612,112 @@ def test_failed_diary_tries_again_tomorrow(store, clock, qapp, wait_until):
     consolidator.close()
 
 
+def _diary_reply(request) -> str:
+    return json.dumps({"diary": "[测试] 这一天的日记", "title": "", "emotion": "", "links": [], "gists": []}, ensure_ascii=False)
+
+
+def test_missed_days_are_written_one_diary_per_day(store, clock, qapp, wait_until):
+    """1.19.3：漏了几天，按天补写，一次最多三篇，剩下的下一次接着补；凌晨补的时候不写今天的。"""
+    start = clock.now  # 2027-03-01 10:00
+    store.set_state("sleep", {"day": sleep_day(start, 3), "at": start})
+    store.set_state(DIARY_CURSOR, store.last_event_id())
+    for day in range(1, 6):  # 03-02 到 03-06，每天说一句
+        clock.now = start + day * DAY
+        turn(store, f"[测试] 第 {day} 天说的话")
+    clock.now = dt.datetime(2027, 3, 7, 4, 0).timestamp()
+    turn(store, "[测试] 今天凌晨说的话")
+    store.set_state("extraction_cursor", store.last_event_id())  # 只剩写日记
+    provider = ScriptedProvider(*[_diary_reply] * 6)
+    consolidator, sleep = sleeper(store, clock, provider)
+
+    summary = run_sleep(sleep, wait_until)
+    assert summary.count("写了日记") == 3 and len(provider.requests) == 3
+    for index, day in enumerate(("2027-03-02", "2027-03-03", "2027-03-04")):
+        system, material = provider.requests[index].messages[0].content, provider.requests[index].messages[1].content
+        assert f"今天的日记（{day}" in system  # 补写的那一篇写的是那一天
+        assert f"第 {index + 1} 天说的话" in material and f"第 {index + 2} 天说的话" not in material
+    assert len(store.diary_entries("day")) == 3
+
+    # 第二天夜里：接着补 03-05、03-06，还有 03-07（那时它已经是前一天了）
+    clock.advance(days=1)
+    summary = run_sleep(sleep, wait_until)
+    assert summary.count("写了日记") == 3 and len(store.diary_entries("day")) == 6
+    assert "今天凌晨说的话" in provider.requests[-1].messages[1].content
+    assert store.get_state(DIARY_CURSOR) == store.last_event_id()
+    sleep.close()
+    consolidator.close()
+
+
+def test_ordinary_night_writes_yesterday_and_leaves_today(store, clock, qapp, wait_until):
+    """凌晨 3 点以后睡：写的是前一天的日记，3 点以后才发生的事留到下一篇。"""
+    store.set_state(DIARY_CURSOR, store.last_event_id())
+    turn(store, "[测试] 白天说的话")  # 03-01 10:00
+    clock.now = dt.datetime(2027, 3, 2, 3, 30).timestamp()
+    turn(store, "[测试] 三点以后说的话")
+    store.set_state("extraction_cursor", store.last_event_id())
+    provider = ScriptedProvider(_diary_reply, _diary_reply)
+    consolidator, sleep = sleeper(store, clock, provider)
+    summary = run_sleep(sleep, wait_until)
+    assert summary.count("写了日记") == 1
+    assert "今天的日记（2027-03-01" in provider.requests[0].messages[0].content
+    assert "三点以后说的话" not in provider.requests[0].messages[1].content
+    assert store.get_state(DIARY_CURSOR) < store.last_event_id()
+    sleep.close()
+    consolidator.close()
+
+
+def test_daytime_consolidation_leaves_calls_for_the_diary(store, clock, qapp, wait_until):
+    """1.19.3：平时的自动整理把次数用到只剩留给睡觉的那几次就停；睡完了，今天剩下的又能用。"""
+    section = MemorySection(extract_after_events=2, idle_delay_seconds=0, max_calls_per_day=24)
+    nothing = json.dumps({"memories": [], "tasks": [], "finished_tasks": []})
+    provider = ScriptedProvider(nothing, _diary_reply)
+    consolidator = MemoryConsolidator(
+        store, section, provider_for=lambda kind: provider, prompt_for=lambda kind: "[测试] 提示词", clock=clock
+    )
+    sleep = MemorySleep(store, section, consolidator, provider_for=lambda: provider, prompt=lambda: "[测试]", clock=clock)
+    assert consolidator.daytime_limit() == 24 - 5  # 今天凌晨那一次还没睡
+    for _ in range(19):
+        consolidator.count_call()
+    for number in range(3):
+        turn(store, f"[测试] 第 {number} 句", number + 1)
+    assert consolidator._due() is not None and not consolidator.check()  # 平时的停下了
+    summary = run_sleep(sleep, wait_until)
+    assert "写了日记" in summary and consolidator.calls_today() == 21  # 睡觉照样能用留着的
+    assert consolidator.daytime_limit() == 24  # 睡完了：今天不用再留
+    sleep.close()
+    consolidator.close()
+
+
+def test_diary_that_failed_is_tried_again_later(store, clock, qapp, wait_until):
+    """1.19.3：日记没写成，过一个小时再试；一天最多试三次。"""
+    from ati.llm.base import LLMProviderError
+
+    turn(store, "[测试] 说了一句话")
+    store.set_state("extraction_cursor", store.last_event_id())
+    provider = ScriptedProvider(LLMProviderError("[测试] 网断了"), LLMProviderError("[测试] 网断了"), _diary_reply)
+    consolidator, sleep = sleeper(store, clock, provider)
+    summary = run_sleep(sleep, wait_until)
+    assert "模型调用失败" in summary and "分钟后再试" in summary
+    assert sleep.due() is None  # 不马上再试
+    assert consolidator.daytime_limit() == 24 - 5  # 还没写成：照样给它留着
+    clock.advance(hours=1)
+    assert "再试" in (sleep.due() or "")
+    run_sleep(sleep, wait_until)
+    assert sleep.last()["attempts"] == 2
+    clock.advance(hours=1)
+    assert "写了日记" in run_sleep(sleep, wait_until)
+    assert not sleep.last().get("diary_pending") and sleep.due() is None
+    assert consolidator.daytime_limit() == 24
+
+    # 一天里三次都没写成：今天不再试，明天照常
+    store.set_state("sleep", {"day": sleep_day(clock.now, 3), "at": clock.now - 7200, "diary_pending": True, "attempts": 3})
+    assert sleep.due() is None
+    clock.advance(days=1)
+    assert sleep.due() is not None
+    sleep.close()
+    consolidator.close()
+
+
 # ---- 验收：模拟的一个月 ----
 
 

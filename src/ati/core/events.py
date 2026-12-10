@@ -51,6 +51,12 @@ LEARNING_FINISHED = "learning_finished"
 WISH_ANSWERED = "wish_answered"
 #: 她定的闹钟响了，或者到的时候程序没开着、错过了（P17）
 ALARM_RANG = "alarm_rang"
+#: 用户的电脑在放歌、换了一首（P22 陪听歌，1.20.0，见 ati.music）。她睡着时不说，醒着能说时这首还在放才说
+MUSIC_PLAYING = "music_playing"
+#: 用户在给她看屏幕，又看了一眼（P23 屏幕分享，1.25.0，见 ati.screen）。她睡着、暂停、免打扰时不看
+SCREEN_SEEN = "screen_seen"
+#: 屏幕分享停了：用户点了「停」，或者到了时间、眼数、窗口关了（只记下，下一次事件时一并告诉她）
+SCREEN_SHARE_ENDED = "screen_share_ended"
 #: 她睡醒了（1.15.0，见 ati.emotion.slumber）：到时间自己醒、被用户弄醒、被闹钟叫醒
 WOKE_UP = "woke_up"
 #: 用户给角色开放了新的能力
@@ -79,6 +85,9 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     LEARNING_FINISHED: "你在后台的一次学习结束了。学到的东西已经记进长期记忆；要不要说、什么时候说，由你决定。",
     WISH_ANSWERED: "你想要的东西有了回音。",
     ALARM_RANG: "你定的闹钟到时间了。说不说、说什么，由你决定。",
+    MUSIC_PLAYING: "用户的电脑在放歌（网易云音乐、QQ音乐或 Spotify 报给系统的歌名）。跟不跟着晃、说不说话，由你决定。",
+    SCREEN_SEEN: "用户在给你看自己电脑屏幕上的一块，这是又看了一眼（看图模型写的描述）。说不说、说什么，由你决定。",
+    SCREEN_SHARE_ENDED: "用户给你看的屏幕停了。",
     WOKE_UP: "你刚才睡着了，现在醒了。接着睡还是起来、说不说话，由你决定。",
     CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
@@ -91,10 +100,10 @@ WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WI
 #: （附加包登记的事件也会加进来，见下面的 register_observed，所以它是可以加东西的集合）
 OBSERVED_EVENTS: set[str] = set(WINDOW_EVENTS) | {
     USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED, ALARM_RANG,
-    WOKE_UP,
+    WOKE_UP, MUSIC_PLAYING, SCREEN_SEEN, SCREEN_SHARE_ENDED,
 }
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
-QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED})
+QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED, SCREEN_SHARE_ENDED})
 #: 只记录、不唤醒角色的事件
 RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
 #: 多个事件合并成一次唤醒时，用哪一个作为这次唤醒的类型（排在前面的优先）
@@ -105,6 +114,8 @@ WAKE_PRIORITY: list[str] = [
     TASK_DUE,
     LEARNING_FINISHED,
     WISH_ANSWERED,
+    SCREEN_SEEN,
+    MUSIC_PLAYING,
     CAPABILITY_UNLOCKED,
     WINDOW_RESTORED,
     WINDOW_MINIMIZED,

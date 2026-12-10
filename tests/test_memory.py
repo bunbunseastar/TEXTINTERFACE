@@ -102,6 +102,31 @@ def test_migration_to_a_new_version_backs_up_first_and_keeps_data(tmp_path, cloc
     assert (tmp_path / "memory.sqlite3").read_bytes() == before
 
 
+def test_messages_and_actions_are_found_by_event_through_an_index(tmp_path, clock):
+    """1.19.3：按事件取消息和动作要走索引。没有它，记录一多，整理记忆和打开「设置」都要翻整张表。"""
+    old = MemoryDatabase(tmp_path, migrations=MIGRATIONS[:10])  # 1.19.2 的库
+    old.open()
+    store = MemoryStore(old, clock=clock)
+    store.start_session("test")
+    first = event(store)
+    store.conn.execute("INSERT INTO messages (at, role, text, event_id) VALUES (?, 'user', ?, ?)", (clock(), "[测试] 一句话", first))
+    old.close()
+
+    db = MemoryDatabase(tmp_path)
+    conn = db.open()
+    assert db.version() == latest_version() >= 11
+    assert [b.name for b in db.list_backups() if f"before-v{latest_version()}" in b.name]
+    names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert {"messages_event", "action_history_event"} <= names
+    for table, index in (("messages", "messages_event"), ("action_history", "action_history_event")):
+        plan = " ".join(str(tuple(row)) for row in conn.execute(
+            f"EXPLAIN QUERY PLAN SELECT * FROM {table} WHERE event_id = ? ORDER BY id", (first,)
+        ))
+        assert index in plan
+    assert MemoryStore(db, clock=clock).events_after(0)[0]["messages"][0]["text"] == "[测试] 一句话"
+    db.close()
+
+
 def test_failed_migration_leaves_database_unchanged(tmp_path):
     db = MemoryDatabase(tmp_path)
     db.open()

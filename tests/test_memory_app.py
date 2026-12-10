@@ -436,6 +436,40 @@ def test_experience_and_tasks_come_back_after_restart(make_app, tmp_path, wait_u
     assert TASKS_TITLE in request and "[测试] 等用户考完试问问结果" in request
 
 
+def test_filling_a_table_measures_the_columns_once(qapp):
+    """1.19.3：填表时把「按内容」的列先定住，填完恢复；填的内容、列宽和直接填的一样。"""
+    from PySide6.QtWidgets import QHeaderView, QTableWidget, QTableWidgetItem
+
+    from ati.dev.table_fill import filling
+
+    def make() -> QTableWidget:
+        table = QTableWidget(0, 3)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        return table
+
+    def fill(table: QTableWidget) -> None:
+        table.setRowCount(50)
+        for row in range(50):
+            for column in range(3):
+                table.setItem(row, column, QTableWidgetItem(f"[测试] {row}-{column}" + "长" * (row % 7)))
+
+    plain, fast = make(), make()
+    fill(plain)
+    with filling(fast):
+        assert fast.horizontalHeader().sectionResizeMode(0) == QHeaderView.ResizeMode.Fixed
+        assert fast.horizontalHeader().sectionResizeMode(1) == QHeaderView.ResizeMode.Stretch
+        assert not fast.updatesEnabled()
+        fill(fast)
+    header = fast.horizontalHeader()
+    assert [header.sectionResizeMode(c) for c in range(3)] == [
+        QHeaderView.ResizeMode.ResizeToContents, QHeaderView.ResizeMode.Stretch, QHeaderView.ResizeMode.ResizeToContents
+    ]
+    assert fast.updatesEnabled() and fast.rowCount() == 50 and fast.item(49, 2).text() == plain.item(49, 2).text()
+    assert header.sectionSize(0) == plain.horizontalHeader().sectionSize(0)
+
+
 def test_memory_page_edits_and_deletes(make_app, tmp_path):
     app = make_app(make_settings(tmp_path, permissions=WITH_MEMORY))
     store = app.memory_store

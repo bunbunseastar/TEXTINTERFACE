@@ -22,10 +22,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from pydantic import Field
@@ -34,6 +35,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from ati.actions.registry import ActionRegistry, ActionSpec
 from ati.actions.schemas import ActionData, ActionParams
 from ati.core.events import WINDOW_CLICKED, WINDOW_DRAGGING, WINDOW_PRESSED, WINDOW_SHAKEN
+from ati.core.plain_talk import spoken_texts
 from ati.core.scheduler import format_duration
 from ati.emotion.model import ASLEEP, AWAKE, DROWSY_NEUTRAL, NO_SLEEP, sleep_minutes_needed
 from ati.emotion.service import EmotionService
@@ -77,10 +79,54 @@ ASLEEP_NOTICE = (
 
 GO_TO_SLEEP_DESCRIPTION = (
     "去睡觉。minutes 是打算睡多少分钟；不填就按你现在的困意睡到不困。"
+    "要睡就得用这个动作：只在话里说去睡了而不用它，你其实还醒着，困意不会掉，精力也不会回来。"
     "睡着以后：到时间自己醒；这期间你不会自主醒来，用户发来的话你听不见、醒来才看到；"
     "用户晃窗口、连着点、按住窗口，几分钟里来好几次才会把你弄醒（睡得越沉越难醒）；你定的闹钟会叫醒你。"
     "睡着时困意掉得很快、精力回得也快。被弄醒以后还困，可以再用一次接着睡。"
 )
+
+
+#: 她在话里说自己要去睡了，这一次的决定里却没有 go_to_sleep（1.19.1，用户：「她说去睡的时候没有真的用上那个工具，
+#: 所以就没有降低疲劳」）：程序把这件事告诉她，让她重新输出一次。睡不睡还是她自己定，程序不替她去睡。
+ONLY_SAID_NOTE = (
+    "（程序说明）你刚才这次输出还没有执行。里面的话说到你自己要去睡了，动作里却没有 go_to_sleep："
+    "这样话说完你还是醒着的，困意不会掉，精力也不会回来。\n"
+    "真的要睡：重新输出一次完整的 JSON，话可以照旧，在动作的最后加上 go_to_sleep"
+    "（minutes 写打算睡多少分钟，不写就按现在的困意）。\n"
+    "并不打算现在睡（只是随口一说，或者说的不是你自己）：把刚才的输出原样再返回一次。"
+)
+
+#: 把话切成小句：(小句, 后面跟着的标点)
+_CLAUSE = re.compile(r"([^。！？!?，,；;：:、…~～\s]+)([。！？!?，,；;：:、…~～\s]*)")
+#: 小句里有这些，就不算她在说「我现在要去睡了」：说的是别人、在劝人、在否定、在说过去或以后的事
+_NOT_NOW = re.compile(
+    "你|您|他|她|它|谁|大家|咱|吗|吧$|快|早点|赶紧|好好睡|不睡|没睡|别睡|睡不|不想睡|不去睡|不能睡|不用睡|不敢睡|还不|"
+    "刚|昨|上次|之前|以前|已经|睡醒|睡着|睡过|睡得|睡了[一二两三四五六七八九十半几多好很0-9]|才睡|再睡|"
+    "如果|要是|等会|待会|晚点|明天|以后|的时候"
+)
+#: 小句里有这些，才算在说要去睡
+_GOING = re.compile("去睡|睡觉去|睡去|[我先就]睡|睡[了啦咯喽][哦呀啊嗷]?$|睡觉[了啦]?$|睡一?[会下]|睡个|眯一?[会下]|眯个|补个?觉")
+_GOING_EN = re.compile(r"\b(?:going|go|off|heading) to (?:sleep|bed)\b|\btake a nap\b", re.IGNORECASE)
+_SENTENCE_EN = re.compile(r"[.!?。！？\n]+")
+_NOT_NOW_EN = re.compile(r"\byou\b|\bnot\b|n't\b|\bif\b|\bshould\b", re.IGNORECASE)
+
+
+def says_going_to_sleep(texts: Iterable[str], others: Iterable[str] = ()) -> bool:
+    """她要说的这些话里，有没有一小句是在说「我现在要去睡了」。
+
+    只认得出最常见的说法，认不出就当没有（那就和以前一样，什么都不多做）。
+    others：别人的名字（用户的称呼）：小句里提到了，就当是在说别人。问句不算。"""
+    names = [name.strip() for name in others if isinstance(name, str) and name.strip()]
+    for text in texts:
+        for clause, tail in _CLAUSE.findall(text if isinstance(text, str) else ""):
+            if "？" in tail or "?" in tail or any(name in clause for name in names):
+                continue
+            if _GOING.search(clause) and not _NOT_NOW.search(clause):
+                return True
+        for sentence in _SENTENCE_EN.split(text if isinstance(text, str) else ""):
+            if _GOING_EN.search(sentence) and not _NOT_NOW_EN.search(sentence):
+                return True
+    return False
 
 
 class GoToSleepParams(ActionParams):
@@ -117,11 +163,13 @@ class Slumber(QObject):
         *,
         available: Callable[[], bool] = lambda: True,
         notify: Callable[[str], None] | None = None,
+        names: Callable[[], Iterable[str]] = lambda: (),
         clock: Callable[[], float] = time.time,
         parent: QObject | None = None,
     ) -> None:
         """available：她现在能不能睡觉（go_to_sleep 开放了没有）。不能睡时困意不涨。
-        notify：在她的窗口里显示一行程序的说明（她睡着时用户发来消息，说明一次）。"""
+        notify：在她的窗口里显示一行程序的说明（她睡着时用户发来消息，说明一次）。
+        names：别人的名字（用户的称呼），见 only_said_note。"""
         super().__init__(parent)
         self.store = store
         self.emotion = emotion
@@ -130,6 +178,7 @@ class Slumber(QObject):
         self._settings = settings if callable(settings) else (lambda: settings)
         self._available = available
         self._notify = notify
+        self._names = names
         self._clock = clock
         self._since: float | None = None
         self._until: float | None = None
@@ -217,6 +266,21 @@ class Slumber(QObject):
         if depth == LIGHT:
             return settings.disturbances_light
         return settings.disturbances_deep if depth == DEEP else settings.disturbances
+
+    def only_said_note(self, actions: list[Any]) -> str | None:
+        """这一次的决定里，她在话里说自己要去睡了、却没有用 go_to_sleep：返回要告诉她的那段事实；不是这样就返回 None。
+
+        只在她醒着、能睡觉、[rest] 里开着这一项时查。这里什么都不替她做。"""
+        try:
+            if self.asleep or not self.settings.remind_when_only_said or self.rest_mode() != AWAKE:
+                return None
+            if any(isinstance(item, dict) and item.get("action") == GO_TO_SLEEP for item in actions):
+                return None
+            if says_going_to_sleep(spoken_texts(actions), self._names()):
+                return ONLY_SAID_NOTE
+        except Exception:  # noqa: BLE001 - 查不了就当没有，不能影响她说话
+            log.exception("查她是不是只说了去睡时出错")
+        return None
 
     # ---- 睡 ----
 
