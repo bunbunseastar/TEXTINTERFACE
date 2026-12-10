@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第一次用：图文教程</title>
+<style>
+body { margin: 0; background: #f4f1ea; color: #2a2a2a;
+       font: 16px/1.75 "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 40px 28px 80px; background: #fffdf8;
+       box-shadow: 0 0 0 1px #e6e0d2; min-height: 100vh; box-sizing: border-box; }
+h1 { font-size: 30px; margin: 0 0 18px; color: #1f1f1f; }
+h2 { font-size: 22px; margin: 44px 0 12px; padding-top: 18px; border-top: 1px solid #e6e0d2; color: #1f1f1f; }
+nav { background: #f6f1e4; border-radius: 8px; padding: 12px 20px; margin: 20px 0 8px; font-size: 15px; }
+nav ol { margin: 4px 0; padding-left: 22px; columns: 2; }
+a { color: #b4620b; }
+code { background: #f0ebe0; padding: 1px 5px; border-radius: 4px; font-family: Consolas, monospace; font-size: 14px; }
+blockquote { margin: 16px 0; padding: 10px 16px; background: #fff3dc; border-left: 4px solid #f0a020; border-radius: 4px; }
+blockquote p { margin: 0; }
+figure { margin: 18px 0 22px; text-align: center; }
+figure img { max-width: 100%; border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, .18); }
+figcaption { color: #7a7368; font-size: 14px; margin-top: 6px; }
+li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<!-- 这个文件由 tools/make_tutorial.py 从 docs/TUTORIAL.md 生成，别直接改 -->
+<h1>第一次用：图文教程</h1>
+<p>这是一个住在桌面文字窗口里的 AI 角色。她有自己的记忆，你不说话时会自己醒来，能用自己的窗口表达（打字、改字号和颜色、挪窗口、改大小），也可以什么都不说。</p>
+<p>这份教程从下载讲到常用的设置，跟着做一遍就能用起来。每一样更细的说明在<a href="https://github.com/bunbunseastar/TEXTINTERFACE/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener">使用说明</a>里。图里的角色是程序自带的示例人设「小满」。</p>
+<blockquote><p>只支持 Windows 10 和 Windows 11。</p></blockquote>
+<nav>目录<ol><li><a href="#s1">下载、打开</a></li><li><a href="#s2">第一次打开时</a></li><li><a href="#s3">屏幕右下角的托盘图标</a></li><li><a href="#s4">接上模型：填密钥</a></li><li><a href="#s5">第一次说话</a></li><li><a href="#s6">她的窗口怎么用</a></li><li><a href="#s7">她会自己醒来</a></li><li><a href="#s8">她能做哪些事</a></li><li><a href="#s9">换成你自己的角色</a></li><li><a href="#s10">聊天记录和她记得的事</a></li><li><a href="#s11">叫第二个角色来</a></li><li><a href="#s12">想要再开的：陪听歌、给她看屏幕</a></li><li><a href="#s13">出问题的时候</a></li></ol></nav>
+<h2 id="s1">1. 下载、打开</h2>
+<ol><li>打开 <a href="https://github.com/bunbunseastar/TEXTINTERFACE/releases" target="_blank" rel="noopener">Releases 页</a>，下载最新的 <code>Augustine-版本号-windows.zip</code>。</li><li>解压到一个你找得到的地方，比如 <code>D:\程序\Augustine</code>。</li><li>双击里面的 <code>Augustine.exe</code>。</li></ol>
+<ul><li>整个 <code>Augustine</code> 文件夹要放在一起，<code>Augustine.exe</code> 旁边的 <code>_internal</code> 文件夹不能拿走。</li><li>Windows 可能会弹出「Windows 已保护你的电脑」：点「更多信息」，再点「仍要运行」。</li><li>想放在桌面上：右键 <code>Augustine.exe</code> → 显示更多选项 → 发送到 → 桌面快捷方式。</li><li>装了 Python 的话，也可以直接从源代码运行，见<a href="https://github.com/bunbunseastar/TEXTINTERFACE/blob/main/docs/INSTALL.md" target="_blank" rel="noopener">安装说明</a>。</li></ul>
+<h2 id="s2">2. 第一次打开时</h2>
+<p>会出现一个黑色的窗口，这就是她。</p>
+<figure><img src="img/first-open.png" alt="第一次打开时她的窗口"><figcaption>第一次打开时她的窗口</figcaption></figure>
+<ul><li>灰色、以 <code>[</code> 开头的字是程序的提示，不是她说的话。</li><li>这时还没有接上模型，用的是「测试后端」：它只会把你的话原样回显，前面带着 <code>[mock]</code>。<strong>这不是她在说话</strong>，接上模型（第 4 步）以后才是她。</li></ul>
+<p>同时会打开「设置」窗口的「人设」页，在这里可以改她的名字、她怎么称呼你（第 9 步再细说）。</p>
+<h2 id="s3">3. 屏幕右下角的托盘图标</h2>
+<p>程序开着时，屏幕右下角的托盘里有一个深色方块的图标（可能收在 <code>^</code> 小箭头里）。右键它，是程序的菜单：</p>
+<figure><img src="img/tray-menu.png" alt="托盘菜单"><figcaption>托盘菜单</figcaption></figure>
+<ul><li><strong>设置</strong>：打开「设置」窗口，所有设置都在这里。</li><li><strong>模型配置</strong>：直接打开「设置」里的「模型配置」页。</li><li><strong>暂停</strong>：她马上停下，暂停时不说话、不自己醒来。</li><li><strong>免打扰</strong>：一段时间里不自己醒来，你说话她照样回。</li><li><strong>退出</strong>：<strong>真的退出程序要点这里。</strong> 点窗口右上角的 × 只是把窗口藏起来，程序还在托盘里运行。</li></ul>
+<h2 id="s4">4. 接上模型：填密钥</h2>
+<p>她说话要用一家在线的模型服务（比如 DeepSeek、智谱、Claude、OpenAI……），需要那一家的<strong>密钥</strong>（也叫 API Key）：到那家的网站注册、充值，在后台创建一个密钥，复制下来。</p>
+<blockquote><p><strong>会花钱</strong>：她每回你一次、每自己醒来一次，都要调用一次模型，按那家服务的价格计费。</p></blockquote>
+<ol><li>右键托盘图标 →「模型配置」。</li><li>滚到最下面的「服务与密钥」：在「服务」里选那一家，把密钥粘贴到「新密钥」里，点「保存密钥」。</li></ol>
+<figure><img src="img/model-keys.png" alt="服务与密钥"><figcaption>服务与密钥</figcaption></figure>
+<ol start="3"><li>回到上面「各项用途使用的模型」：「对话与行动」那一行的「服务」选同一家，「模型」用默认的就行（也可以点「获取列表」挑）。</li><li>点「测试」，看到「这个后端可以使用」就是接通了。</li><li>点「应用并保存」。马上生效，不用重启。</li></ol>
+<figure><img src="img/model-config.png" alt="模型配置"><figcaption>模型配置</figcaption></figure>
+<ul><li>下面几行（记忆提取、经验反思……）不选就用对话的那个模型，第一次可以先不管。</li><li>密钥只存在你电脑上的 <code>.env</code> 文件里，不会写进日志。<strong>不要把密钥发给任何人。</strong></li></ul>
+<h2 id="s5">5. 第一次说话</h2>
+<p>在窗口最下面「输入文字…」那里打字，按 <strong>Enter</strong> 发送（<strong>Shift+Enter</strong> 换行）。</p>
+<figure><img src="img/first-chat.png" alt="第一次说话"><figcaption>第一次说话</figcaption></figure>
+<ul><li>你说的话前面带着灰色的 <code>&gt;</code>。</li><li>你发完以后，她会等你停下来几秒再开始想，所以可以连着发几条，她会一起看、一起回。</li><li>她会一个字一个字地打出来，有时分好几句，有时只回一个字，有时不回，这是她自己决定的。</li><li>图里第一行「晚上好。」是她刚启动时自己醒来说的。</li></ul>
+<h2 id="s6">6. 她的窗口怎么用</h2>
+<p>她的窗口和普通窗口一样：拖标题栏挪位置，拖边缘改大小。在文字上点<strong>右键</strong>：</p>
+<figure><img src="img/right-click.png" alt="右键菜单"><figcaption>右键菜单</figcaption></figure>
+<ul><li><strong>复制</strong>：先用鼠标选中文字。</li><li><strong>窗口置顶</strong>：让她的窗口一直在别的窗口上面。</li><li><strong>暂停</strong>：和托盘里的一样。</li></ul>
+<p>点 × 关掉窗口，窗口藏到托盘里，<strong>她不能自己再打开</strong>；点一下托盘图标就又出来了。</p>
+<h2 id="s7">7. 她会自己醒来</h2>
+<p>你不说话时，程序每隔一段时间叫醒她一次。醒来以后说不说话、做什么，由模型决定，程序里没有写好的台词。</p>
+<figure><img src="img/autonomy.png" alt="自主活动"><figcaption>自主活动</figcaption></figure>
+<ul><li>在「设置」→「自主活动」里改多久醒一次、每天最多醒几次；她也可以自己说下次什么时候醒（在你定的范围里）。</li><li>每醒一次就是一次调用。嫌多就把间隔调长、把每天的次数调少，或者把「开启自主活动」的勾去掉（去掉以后她只回你的话）。</li><li>想安静一会儿：托盘 →「免打扰」，或者「暂停」。</li></ul>
+<h2 id="s8">8. 她能做哪些事</h2>
+<p>「设置」→「能力」里勾着的，她才能做；没勾的，她用不了。</p>
+<figure><img src="img/capabilities.png" alt="能力"><figcaption>能力</figcaption></figure>
+<ul><li>上面一排是等级：从只会打字（L0），到改字号颜色、挪窗口、上网、看工作区里的文件……一级一级往上加。点一个等级，就开放到那一级（包括下面几级）。</li><li>也可以一项一项勾。改了马上生效，她会被告知多了或少了哪样本事。</li><li>灰色的是程序的上限文件（<code>permissions.toml</code>）里没允许的，这里打不开。</li></ul>
+<h2 id="s9">9. 换成你自己的角色</h2>
+<p>「设置」→「人设」：</p>
+<figure><img src="img/persona.png" alt="人设"><figcaption>人设</figcaption></figure>
+<ul><li><strong>名字和称呼</strong>：「她叫什么」「她怎么称呼你」改完，点「保存名字和称呼」。「她怎么称呼你」写你的名字或昵称，不要写「你」。</li><li><strong>性格和经历</strong>：在「提示词」页里改「核心人格」「角色经历」，保存以后下一次就用新的。</li><li><strong>新建一个人设</strong>：在这一页最下面填名字和文件夹名（英文），点「新建人设」。选中它，点「用这个人设」，退出再打开就换过去了。</li><li>每个人设有自己的记忆，换来换去不会混在一起。</li><li>怎么写好一个人设，见<a href="https://github.com/bunbunseastar/TEXTINTERFACE/blob/main/docs/PERSONA_GUIDE.md" target="_blank" rel="noopener">人设指南</a>。</li></ul>
+<h2 id="s10">10. 聊天记录和她记得的事</h2>
+<p>「设置」→「聊天记录」：按天翻看你们说过的所有话，可以搜索。只能看，不会改动。</p>
+<figure><img src="img/chat-history.png" alt="聊天记录"><figcaption>聊天记录</figcaption></figure>
+<p>「设置」→「记忆」：她记住的事。聊过的事她会在空闲时自己整理成长期记忆，你可以在这里看、改、删，也可以备份和导出。</p>
+<h2 id="s11">11. 叫第二个角色来</h2>
+<p>可以让另一个人设也来，两个窗口、两个角色一起住。</p>
+<ol><li>先有第二个人设（第 9 步「新建一个人设」）。</li><li>「设置」→「人设」→ 在「所有人设」里选中她 →「让她也来」。</li></ol>
+<figure><img src="img/persona-two.png" alt="两个人设"><figcaption>两个人设</figcaption></figure>
+<p>她另开一个窗口，标题是她的名字。你在哪个窗口里打字，就是在跟那个说话，另一个在旁边听得到。</p>
+<figure><img src="img/two-characters.png" alt="两个角色"><figcaption>两个角色</figcaption></figure>
+<ul><li>托盘菜单里多出她的一组（菜单项的名字就是她的名字），她的暂停、设置、「让她回去」都在里面。</li></ul>
+<figure><img src="img/tray-two.png" alt="托盘里她的一组"><figcaption>托盘里她的一组</figcaption></figure>
+<ul><li>输入框右边的「悄」：点亮时你这句话只有这个窗口里的她听得到。</li><li>她俩也会对对方说话，聊几句就停，不会没完没了（次数在「人设」页「两个人在一起时」里改）。</li><li><strong>两个角色就是两份调用。</strong></li><li>让她回去：关掉她的窗口就行。她的记忆和设置都留着，下次叫她接着用。</li></ul>
+<h2 id="s12">12. 想要再开的：陪听歌、给她看屏幕</h2>
+<p>这两样默认都关着。</p>
+<ul><li><strong>陪听歌</strong>：你用网易云音乐、QQ音乐或 Spotify 放歌时，她知道在放什么，可以跟着节奏晃窗口。在「设置」→「陪听歌」里打开。</li></ul>
+<figure><img src="img/music.png" alt="陪听歌"><figcaption>陪听歌</figcaption></figure>
+<ul><li><strong>给她看屏幕</strong>：托盘 →「给她看屏幕」，圈一块区域或者选一个窗口给她看。只有你能开、能停；要先在「模型配置」里给「看图」选一个能看图的模型。</li></ul>
+<figure><img src="img/screen.png" alt="屏幕分享"><figcaption>屏幕分享</figcaption></figure>
+<p>两样都会多花调用，细节见使用说明的「陪听歌」「屏幕分享」两节。</p>
+<h2 id="s13">13. 出问题的时候</h2>
+<ul><li>**窗口里出了灰色的 <code>[错误]</code>**：一般是模型连不上、密钥不对或者余额不够。去「模型配置」点「测试」，它会用大白话说原因。</li><li><strong>想看程序在做什么</strong>：「设置」→「运行状态」，有调用次数、出过的错和日志，「打开日志文件夹」能找到日志文件。</li></ul>
+<figure><img src="img/status.png" alt="运行状态"><figcaption>运行状态</figcaption></figure>
+<ul><li><strong>找不到窗口了</strong>：点一下托盘图标；或者再双击一次 <code>Augustine.exe</code>，它会把已经开着的窗口叫出来，不会开第二个。</li><li><strong>你的数据在哪</strong>：设置、人设、密钥、记忆都在「文档」里的 <code>Augustine</code> 文件夹，和程序分开放。换电脑、备份时，把这整个文件夹复制走就行。<strong>删了它，她的记忆就找不回来了。</strong></li><li>更多问题见<a href="https://github.com/bunbunseastar/TEXTINTERFACE/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener">使用说明</a>和<a href="https://github.com/bunbunseastar/TEXTINTERFACE/blob/main/docs/KNOWN_ISSUES.md" target="_blank" rel="noopener">已知问题</a>。</li></ul>
+</main>
+</body>
+</html>

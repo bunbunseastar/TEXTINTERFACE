@@ -126,6 +126,15 @@ class AddResult:
     note: str = ""
 
 
+#: 事件说明里她听到的话前面的标记
+HEARD_PREFIX = "听到："
+
+
+def remembered_details(turn: Any) -> list[str]:
+    """一轮记进记忆库的事件说明：程序写的事实，加上她听到的话（P25，两个角色时才有）。"""
+    return [*turn.details, *(f"{HEARD_PREFIX}{line}" for line in getattr(turn, "heard", ()))]
+
+
 def _now() -> float:
     return time.time()
 
@@ -160,6 +169,11 @@ KEPT_RESULTS: dict[str, tuple[str, ...]] = {
     "move_window": ("x", "y"),
     "set_opacity": ("opacity",),
     "wiggle": ("kind", "times"),
+    "bump_window": ("to", "pushed"),
+    "squeeze_window": ("to", "pushed", "shrunk"),
+    "stick_to_window": ("to", "already"),
+    "unstick_window": ("was_stuck",),
+    "drag_other_window": ("to", "pushed"),
     "pop_out": ("mode", "width", "height", "seconds"),
     "pop_back": ("went_back",),
     "pin_window": ("on", "changed"),
@@ -275,10 +289,10 @@ class MemoryStore:
             if event_id is not None and self.event_exists(event_id):
                 self.conn.execute(
                     "UPDATE events SET type = ?, details = ? WHERE id = ?",
-                    (turn.event, json.dumps(list(turn.details), ensure_ascii=False), event_id),
+                    (turn.event, json.dumps(remembered_details(turn), ensure_ascii=False), event_id),
                 )
             else:
-                event_id = self.record_event(turn.event, turn.details, at=turn.at, turn=turn.number)
+                event_id = self.record_event(turn.event, remembered_details(turn), at=turn.at, turn=turn.number)
             for text in turn.texts:
                 self.conn.execute(
                     "INSERT INTO messages (at, role, text, event_id) VALUES (?, 'user', ?, ?)", (turn.at, text, event_id)
@@ -297,7 +311,7 @@ class MemoryStore:
                 elif result.ok and result.action == "set_text_color" and "color" in data:
                     color = data["color"]
                 text = params.get("text") if isinstance(params, dict) else None
-                if result.action in ("type_text", "append_text") and isinstance(text, str) and text:
+                if result.action in ("type_text", "append_text", "talk_to") and isinstance(text, str) and text:
                     # 只记角色真的开始输出了的文字；被拒绝、无效的没有出现在窗口里
                     if result.status == "ok" or result.code.startswith("cancelled"):
                         self.conn.execute(
@@ -306,6 +320,8 @@ class MemoryStore:
                         )
                     params = {key: value for key, value in params.items() if key != "text"}
                     params["characters"] = len(text)
+                    if result.action == "talk_to" and data.get("to"):
+                        params["to"] = data["to"]  # 对谁说的（1.28.2：聊天记录里写「→ 她」）
                     if size is not None:
                         params["font_size"] = size
                     if color is not None:
@@ -439,14 +455,16 @@ class MemoryStore:
         ).fetchall()
         return [(row["day"], int(row["n"])) for row in rows]
 
-    def chat_on(self, day: str) -> list[dict[str, Any]]:
+    def chat_on(self, day: str, *, heard: bool = False) -> list[dict[str, Any]]:
         """某一天（本地日期）窗口里出现过的东西，按出现的顺序：说的话，和她给的选项、画的图。
 
         每一项有 kind：message（role、text、complete；她的话还有 font_size、color，喊的那句 shout 为真）、
         choices（options）、picture（rows、colors、label、clickable）、window（action、params：她动了窗口），都有 at。
         choices、picture 还有 font_size：她当时的字号（图的格子大小跟着它）。
         同一轮里她先打字、再给选项、再打字……的顺序按动作的先后排（文字和动作记在两张表里，时间是同一个）。
-        1.12.8 之前的记录没有记字号和颜色：按那天她改字号、改颜色的先后推算，推不出来的为 None。"""
+        1.12.8 之前的记录没有记字号和颜色：按那天她改字号、改颜色的先后推算，推不出来的为 None。
+        她的话还有 action（type_text、append_text、talk_to）；talk_to 的有 to（对谁说的，1.28.2 起才记）。
+        heard=True 时加上 heard 项（line：她听到的一句，例如「小满对你说：……」，排在那一轮最前面；两个角色时才有）。"""
         messages = self.messages_on(day)
         actions = [
             dict(row) for row in self.conn.execute(
@@ -455,9 +473,11 @@ class MemoryStore:
                 (day,),
             )
         ]
-        return self._timeline(messages, actions)
+        return self._timeline(messages, actions, heard=heard, day=day if heard else None)
 
-    def _timeline(self, messages: list[dict[str, Any]], actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _timeline(
+        self, messages: list[dict[str, Any]], actions: list[dict[str, Any]], *, heard: bool = False, day: str | None = None
+    ) -> list[dict[str, Any]]:
         """这些话和这些动作，按事件（一轮）分组，一轮一轮地排成窗口里出现的顺序。"""
         rounds: dict[Any, dict[str, Any]] = {}
         for row in messages:
@@ -470,11 +490,33 @@ class MemoryStore:
             entry = rounds.setdefault(key, {"at": row["at"], "messages": [], "actions": []})
             entry["at"] = min(entry["at"], row["at"])
             entry["actions"].append(row["id"])
+        if heard and day is not None:
+            # 她只听到、没有说话的那几轮（聊够了以后对方说的、旁听到的）：也要显示出来
+            for row in self.conn.execute(
+                "SELECT id, at FROM events WHERE date(at, 'unixepoch', 'localtime') = ? AND details LIKE '%听到：%'", (day,)
+            ):
+                rounds.setdefault(row["id"], {"at": row["at"], "messages": [], "actions": []})
         items: list[dict[str, Any]] = []
         style: dict[str, Any] = {"font_size": None, "color": None}
         for key, entry in sorted(rounds.items(), key=lambda pair: (pair[1]["at"], str(pair[0]))):
+            if heard and isinstance(key, int):
+                items += self._heard_items(key)
             items += self._round_items(key, entry["messages"], set(entry["actions"]), style)
         return items
+
+    def _heard_items(self, event_id: int) -> list[dict[str, Any]]:
+        """这一轮她听到的话（事件说明里「听到：……」那几条）。"""
+        row = self.conn.execute("SELECT at, details FROM events WHERE id = ?", (event_id,)).fetchone()
+        if row is None:
+            return []
+        try:
+            details = json.loads(row["details"] or "[]")
+        except ValueError:
+            return []
+        return [
+            {"kind": "heard", "at": row["at"], "line": line[len(HEARD_PREFIX):]}
+            for line in details if isinstance(line, str) and line.startswith(HEARD_PREFIX)
+        ]
 
     def _round_items(
         self, event_id: Any, messages: list[dict[str, Any]], wanted: set[int], style: dict[str, Any] | None = None
@@ -496,14 +538,17 @@ class MemoryStore:
         for row in history:
             params = _params_of(row)
             ok = row["status"] == "ok"
-            if row["action"] in ("type_text", "append_text"):
+            if row["action"] in ("type_text", "append_text", "talk_to"):
                 # 和 record_turn 一样：成功的、被取消的才在窗口里出现过，各对应一条她的话
                 if params.get("font_size") is not None:
                     style["font_size"] = params["font_size"]
                 if params.get("color"):
                     style["color"] = params["color"]
                 if (ok or str(row["code"]).startswith("cancelled")) and said:
-                    items.append({**_message_item(said.pop(0)), **style})
+                    item = {**_message_item(said.pop(0)), **style, "action": row["action"]}
+                    if row["action"] == "talk_to":
+                        item["to"] = str(params.get("to") or "")
+                    items.append(item)
             elif not ok:
                 continue
             elif row["action"] == "set_font_size":

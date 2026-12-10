@@ -77,7 +77,7 @@ def _said(turn: Turn) -> list[str]:
         return []
     texts = []
     for position, item in enumerate(turn.decision.actions):
-        if not isinstance(item, dict) or item.get("action") not in ("type_text", "append_text", "shout"):
+        if not isinstance(item, dict) or item.get("action") not in ("type_text", "append_text", "shout", "talk_to"):
             continue
         if position < len(turn.results) and not turn.results[position].ok:
             continue
@@ -90,7 +90,7 @@ def _said(turn: Turn) -> list[str]:
 def _did(turn: Turn) -> list[str]:
     names = [
         result.action for result in turn.results
-        if result.ok and result.action not in ("type_text", "append_text", "shout", "wait", "observe_body")
+        if result.ok and result.action not in ("type_text", "append_text", "shout", "talk_to", "wait", "observe_body")
     ]
     return list(dict.fromkeys(names))
 
@@ -108,6 +108,8 @@ def render_turns(turns: list[Turn]) -> str:
         else:
             happened = "；".join(_clip(detail, 120) for detail in turn.details) or EVENT_DESCRIPTIONS.get(turn.event, turn.event)
             lines.append(f"[{_clock(turn.at)}] （{happened}）")
+        for line in getattr(turn, "heard", ()):
+            lines.append(f"[{_clock(turn.at)}] （听到）{_clip(line)}")
         for text in said:
             lines.append(f"[{_clock(turn.at)}] 你：{_clip(text)}")
         if did:

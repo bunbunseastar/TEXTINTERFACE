@@ -21,6 +21,8 @@ log = logging.getLogger("ati.system")
 
 LOCK_FILENAME = "ati.lock"
 SHOW_MESSAGE = b"show\n"
+#: 已经在运行的程序收到以后回这一句（1.29.1）：新启动的等到它才挂断，免得话还没被读就断了
+ACK_MESSAGE = b"ok\n"
 
 
 def server_name(data_dir: Path) -> str:
@@ -69,6 +71,9 @@ class SingleInstance(QObject):
                 socket.write(SHOW_MESSAGE)
                 socket.flush()
                 socket.waitForBytesWritten(500)
+                # 1.29.1：等它回「收到」再挂断（以前写完马上断，Windows 上有时话没被读到就丢了）。
+                # 老版本不回话，最多等一秒照样算送到
+                socket.waitForReadyRead(1000)
                 socket.disconnectFromServer()
                 return True
             if time.monotonic() >= deadline:
@@ -103,5 +108,7 @@ class SingleInstance(QObject):
                 continue
             data = bytes(item.readAll())
             if SHOW_MESSAGE.strip() in data:
+                item.write(ACK_MESSAGE)
+                item.flush()
                 log.info("又启动了一次：把已经在运行的窗口显示出来")
                 self.show_requested.emit()

@@ -26,6 +26,8 @@ class Turn:
     texts: tuple[str, ...]
     #: 程序写的事实说明：这一轮还包括哪些事件、为什么在这个时间醒来。不含用户的原话。
     details: tuple[str, ...] = ()
+    #: 她听到的话（P25，见 Event.heard）。不进日志
+    heard: tuple[str, ...] = ()
     #: 这一轮开始的时间（time.time()）
     at: float = field(default_factory=time.time)
     #: 模型的决定。没有得到有效决定时为 None。
@@ -57,9 +59,13 @@ class Conversation:
         self._max_turns = max(1, max_turns)
         self._next_number = 1
 
-    def begin(self, event: str, texts: tuple[str, ...] = (), details: tuple[str, ...] = ()) -> Turn:
+    def begin(
+        self, event: str, texts: tuple[str, ...] = (), details: tuple[str, ...] = (), heard: tuple[str, ...] = ()
+    ) -> Turn:
         """开始新的一轮并记录下来。"""
-        turn = Turn(number=self._next_number, event=event, texts=tuple(texts), details=tuple(details))
+        turn = Turn(
+            number=self._next_number, event=event, texts=tuple(texts), details=tuple(details), heard=tuple(heard)
+        )
         self._next_number += 1
         self._turns.append(turn)
         del self._turns[: max(0, len(self._turns) - self._max_turns)]

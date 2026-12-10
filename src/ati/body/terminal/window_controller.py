@@ -225,6 +225,9 @@ class TerminalWindowController(WindowController):
             hidden_by_user=window.hidden_by_user,
         )
 
+    def user_is_moving(self) -> bool:
+        return self._window.user_is_moving()
+
     def _leave_maximized(self) -> None:
         """最大化或全屏时先回到普通状态，否则无法调整大小和位置。"""
         window = self._window

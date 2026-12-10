@@ -17,6 +17,7 @@ from agent_rig import SILENCE, act, decision, say
 
 from ati.core.agent import FAILURE_STOPPED, FAILURE_YIELDED, PENDING_CANCELLED_NOTICE
 from ati.core.events import (
+    HOUSEMATE_SPOKE,
     ACTION_COMPLETED,
     APP_SHUTDOWN,
     APP_STARTED,
@@ -28,7 +29,7 @@ from ati.core.events import (
     Event,
     primary_type,
 )
-from ati.core.scheduler import BLOCK_BUDGET, BLOCK_DISABLED, BLOCK_DND, BLOCK_HIDDEN, BLOCK_PAUSED
+from ati.core.scheduler import BLOCK_BUDGET, BLOCK_DISABLED, BLOCK_DND, BLOCK_HIDDEN, BLOCK_PAUSED, HOUSEMATE_REPLY_SECONDS
 from ati.llm.base import LLMProviderError
 from ati.settings import AutonomySection
 from ati.settings.autonomy_store import AutonomyStore
@@ -401,6 +402,25 @@ def test_window_events_wake_after_a_short_delay_and_respect_min_interval(auto_ri
     # 刚刚醒来过：再有窗口事件，也要等满最短间隔
     r.bus.publish(Event(WINDOW_MINIMIZED))
     assert seconds_until_wake(r, clock) == pytest.approx(60, abs=0.5)
+
+
+def test_housemate_talking_wakes_her_without_the_min_interval(auto_rig, wait_until):
+    # P25 用户反馈：她俩聊天要接得上，对方说完约 1 秒就醒，不等「最短间隔」
+    r, clock = auto_rig(settings=autonomy(window_event_delay_seconds=3.0))
+    r.scheduler.wake_now("[测试]")
+    assert wait_until(lambda: settled(r) and len(r.provider.requests) == 1)
+    r.bus.publish(Event(WINDOW_MINIMIZED))
+    assert seconds_until_wake(r, clock) == pytest.approx(60, abs=0.5)  # 窗口事件还是要等
+    r.bus.publish(Event(HOUSEMATE_SPOKE, ("[测试] 乙乙对你说了一句话。",), heard=("[测试] 在吗",)))
+    assert seconds_until_wake(r, clock) == pytest.approx(HOUSEMATE_REPLY_SECONDS, abs=0.1)
+    fire(r, clock)
+    assert wait_until(lambda: settled(r) and len(r.provider.requests) == 2)
+    message = r.last_user_message()
+    assert "[测试] 在吗" in message and "用户把窗口最小化了" in message  # 等着的窗口事件一并告诉她
+    # 暂停时不醒
+    r.body.set_paused(True)
+    r.bus.publish(Event(HOUSEMATE_SPOKE, ("[测试] 又说了一句。",), heard=("[测试] 还在吗",)))
+    assert seconds_until_wake(r, clock) is None
 
 
 # ---- 失败与停止 ----

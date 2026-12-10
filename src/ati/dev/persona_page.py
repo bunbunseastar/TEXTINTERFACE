@@ -53,9 +53,14 @@ class PersonaPage(QWidget):
         on_saved: Callable[[], str | None] | None = None,
         open_folder: Callable[[Path], None] = _open_folder,
         first_run: bool = False,
+        companions=None,
+        only_naming: bool = False,
     ) -> None:
-        """current：这次运行用的人设。on_saved：名字和称呼保存后让程序重新读取提示词；返回出错说明。"""
+        """current：这次运行用的人设。on_saved：名字和称呼保存后让程序重新读取提示词；返回出错说明。
+        companions：第二个角色（P24，ati.companion.CompanionHost）；有它时列表下面多「让她也来」「让她回去」。
+        only_naming：第二个角色自己的「设置」里用：只改她的名字和称呼，不列所有人设。"""
         super().__init__()
+        self._companions = companions
         self._characters_dir = Path(characters_dir)
         self._choices = PersonaChoiceStore(data_dir)
         self.current = current
@@ -68,6 +73,7 @@ class PersonaPage(QWidget):
             "人设就是她是谁：名字、怎么称呼你、核心人格、经历和资料。"
             "说话像真人、怎么用这个窗口这些通用的规则是程序内置的，不用写进人设。"
             "核心人格、经历、资料库这些大段文字在「提示词」页里写。"
+            + ("<br>这里只改她自己的名字和称呼；叫谁来、让她回去、换人设在主角色的「设置」→「人设」里。" if only_naming else "")
         )
         intro.setWordWrap(True)
         intro.setStyleSheet(f"color: {GREY};")
@@ -122,6 +128,27 @@ class PersonaPage(QWidget):
         row.addWidget(self.folder_button)
         box.addLayout(row)
 
+        # ---- 第二个角色（P24） ----
+        self.call_button = QPushButton("让她也来")
+        self.call_button.setToolTip("选中的人设另开一个窗口，和现在的角色同时住着。记忆、能力、作息各是各的。")
+        self.call_button.clicked.connect(self.call_selected)
+        self.send_back_button = QPushButton("让她回去")
+        self.send_back_button.setToolTip("关掉第二个角色的窗口，回到只有一个角色。她的记忆和设置都留着。")
+        self.send_back_button.clicked.connect(self.send_back)
+        self.companion_label = QLabel()
+        self.companion_label.setWordWrap(True)
+        self.companion_label.setStyleSheet(f"color: {GREY};")
+        companion_row = QHBoxLayout()
+        companion_row.addWidget(self.call_button)
+        companion_row.addWidget(self.send_back_button)
+        companion_row.addStretch(1)
+        box.addLayout(companion_row)
+        box.addWidget(self.companion_label)
+        for widget in (self.call_button, self.send_back_button, self.companion_label):
+            widget.setVisible(companions is not None)
+        if companions is not None:
+            companions.changed.connect(self.refresh)
+
         new_row = QHBoxLayout()
         self.new_name = QLineEdit()
         self.new_name.setPlaceholderText("新人设的名字，例如：阿檀")
@@ -134,6 +161,18 @@ class PersonaPage(QWidget):
         new_row.addWidget(self.new_button)
         box.addLayout(new_row)
         layout.addWidget(personas)
+        # 第二个角色自己的「设置」里不列所有人设
+        personas.setVisible(not only_naming)
+
+        # ---- 两个人在一起时（P25）：叫了第二个角色出来才显示 ----
+        self.housemate_box = None
+        if companions is not None and not only_naming and getattr(companions, "room", None) is not None:
+            from ati.dev.housemate_box import HousemateBox
+
+            self.housemate_box = HousemateBox(
+                companions.room, characters_dir=self._characters_dir, backup_dir=backup_dir, pair=self._pair
+            )
+            layout.addWidget(self.housemate_box)
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -178,18 +217,47 @@ class PersonaPage(QWidget):
                 marks.append("正在用")
             if character_id == chosen and chosen != self.current:
                 marks.append("重新启动后用")
+            if character_id == self._companion():
+                marks.append("也在")
             item = QListWidgetItem(f"{name}（{character_id}）" + (f"  —— {'，'.join(marks)}" if marks else ""))
             item.setData(Qt.ItemDataRole.UserRole, character_id)
             self.list.addItem(item)
         self._update_buttons()
+        if getattr(self, "housemate_box", None) is not None:
+            self.housemate_box.refresh()
 
     def _selected(self) -> str | None:
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item is not None else None
 
+    def _name_of(self, character_id: str) -> str:
+        persona = self._persona_of(character_id)
+        return persona.name if persona and persona.name else character_id
+
+    def _pair(self) -> tuple[tuple[str, str], tuple[str, str]] | None:
+        companion = self._companion()
+        if companion is None:
+            return None
+        return (self.current, self._name_of(self.current)), (companion, self._name_of(companion))
+
+    def _companion(self) -> str | None:
+        return self._companions.character_id if self._companions is not None else None
+
     def _update_buttons(self) -> None:
         selected = self._selected()
         self.use_button.setEnabled(selected is not None and selected != self.chosen())
+        if self._companions is not None:
+            companion = self._companion()
+            self.call_button.setEnabled(selected is not None and selected not in (self.current, companion))
+            self.send_back_button.setEnabled(companion is not None)
+            if companion is None:
+                self.companion_label.setText("可以让另一个人设也来：选中她，点「让她也来」，她会另开一个窗口。")
+            else:
+                persona = self._persona_of(companion)
+                name = persona.name if persona and persona.name else companion
+                self.companion_label.setText(
+                    f"「{name}」也在。她的设置在托盘菜单「{name}」→「设置」里；关掉她的窗口或点「让她回去」就回到只有一个角色。"
+                )
 
     # ---- 操作 ----
 
@@ -242,6 +310,27 @@ class PersonaPage(QWidget):
             self.status.setText("还是用现在这个人设。")
         else:
             self.status.setText(f"已选好。退出程序再打开，就换成「{selected}」。她的记忆和现在这个人设的分开保存。")
+
+    @Slot()
+    def call_selected(self) -> None:
+        selected = self._selected()
+        if selected is None or self._companions is None:
+            return
+        problem = self._companions.call(selected)
+        self.refresh()
+        if problem:
+            self.status.setText(f"没有叫来：{problem}")
+        else:
+            log.info("用户在「人设」页让 %s 也来", selected)
+            self.status.setText("她来了：另开了一个窗口。下次启动她还在。")
+
+    @Slot()
+    def send_back(self) -> None:
+        if self._companions is None:
+            return
+        self._companions.send_back()
+        self.refresh()
+        self.status.setText("她回去了。她的记忆和设置都留着，下次再叫她来接着用。")
 
     @Slot()
     def create_new(self) -> None:

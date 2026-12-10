@@ -301,7 +301,7 @@ def render_events(events: list[dict[str, Any]], *, digests: bool = True) -> str:
             unfinished = "（没打完）" if not message["complete"] else ""
             lines.append(f"  {_ROLE_NAMES.get(message['role'], message['role'])}：{message['text']}{unfinished}")
         for action in item["actions"]:
-            if action["action"] in ("type_text", "append_text") and action["status"] == "ok":
+            if action["action"] in ("type_text", "append_text", "talk_to") and action["status"] == "ok":
                 continue  # 打出的文字上面已经有了
             status = _STATUS_TEXT.get(action["status"], action["status"])
             params = _params(action)

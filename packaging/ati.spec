@@ -23,6 +23,8 @@ datas = [
     # 程序内置的提示词和新建人设用的模板（跟着程序走，不是用户数据）
     (str(ROOT / "src" / "ati" / "builtin_prompts"), "ati/builtin_prompts"),
     (str(ROOT / "src" / "ati" / "persona_template"), "ati/persona_template"),
+    # 1.29.2：托盘「使用教程」打开的图文教程（网页和图片）
+    (str(ROOT / "src" / "ati" / "tutorial"), "ati/tutorial"),
 ]
 # P17：python-docx、python-pptx 打开文件时要用到包里自带的模板和 XML 定义
 datas += collect_data_files("docx") + collect_data_files("pptx")

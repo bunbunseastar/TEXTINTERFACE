@@ -10,7 +10,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QCursor, QIcon, QMoveEvent, QResizeEvent, QShowEvent
-from PySide6.QtWidgets import QFrame, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QToolButton, QVBoxLayout, QWidget
 
 from ati.body.terminal.display import TerminalDisplay
 from ati.body.terminal.gestures import (
@@ -60,6 +60,8 @@ def build_stylesheet(appearance: AppearanceSection) -> str:
         }}
         QPlainTextEdit {{ color: {appearance.user_text_color}; }}
         #separator {{ background: #2a322d; border: none; }}
+        #whisper {{ background: {bg}; color: {appearance.notice_color}; border: none; padding: 0 8px; }}
+        #whisper:checked {{ color: {appearance.user_text_color}; background: #233029; }}
         QScrollBar:vertical {{ background: {bg}; width: 8px; margin: 0; }}
         QScrollBar::handle:vertical {{ background: #2c3830; min-height: 24px; border-radius: 4px; }}
         QScrollBar::handle:vertical:hover {{ background: #3d4f44; }}
@@ -81,6 +83,8 @@ class TerminalWindow(QWidget):
     closed = Signal()
     #: 用户亲自操作了窗口：(种类, 说明)。见 BodySignals.window_event。
     user_window_event = Signal(str, object)
+    #: 用户亲手改了这个窗口的置顶（1.29.1：两个角色时另一个窗口跟着改）。跟着改的那个不发
+    user_pinned = Signal(bool)
     #: 用户在标题栏、边框上按下了左键（Windows；要拖或者要改大小）。1.20.0：她跟着歌晃时一按就停
     frame_grabbed = Signal()
 
@@ -95,6 +99,8 @@ class TerminalWindow(QWidget):
         #: 触觉和体感（P18）：按在哪里、按了多久，身上留下的感觉
         self.touch = TouchSense(motion, parent=self)
         self.touch.event.connect(self.user_window_event)
+        #: 同住的另一个角色的名字（1.29.1：用户改置顶时两个窗口一起改，说给她听时用）；没有时是空的
+        self.pin_partner = lambda: ""
         self.touch.frame_released.connect(self._on_frame_released)
         #: 甩出去会滑、拖着有分量（P18）
         self._glide = Glide(self._glide_move, time.monotonic, self)
@@ -155,13 +161,27 @@ class TerminalWindow(QWidget):
         self.separator.setObjectName("separator")
         self.separator.setFixedHeight(1)
         self.input = InputWidget(appearance, self)
+        # 两个角色时（P25）输入框旁边的「悄悄话」：开着时只有这个窗口的角色听到。只有一个角色时藏着
+        self.whisper = QToolButton(self)
+        self.whisper.setObjectName("whisper")
+        self.whisper.setText("悄")
+        self.whisper.setCheckable(True)
+        self.whisper.setToolTip("悄悄话：开着时你说的话只有这个窗口里的她听得到，另一个不知道")
+        self.whisper.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.whisper.hide()
+        self.whisper.toggled.connect(self._on_whisper_toggled)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.display, 1)
         layout.addWidget(self.separator)
-        layout.addWidget(self.input)
+        input_row = QHBoxLayout()
+        input_row.setContentsMargins(0, 0, 0, 0)
+        input_row.setSpacing(0)
+        input_row.addWidget(self.input, 1)
+        input_row.addWidget(self.whisper)
+        layout.addLayout(input_row)
 
         self.setStyleSheet(build_stylesheet(appearance))
 
@@ -177,6 +197,21 @@ class TerminalWindow(QWidget):
         self.display.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.display.customContextMenuRequested.connect(self._show_context_menu)
         self.input.submitted.connect(self.message_submitted)
+
+    # ---- 悄悄话（P25）----
+
+    def set_whisper_available(self, available: bool) -> None:
+        """有没有另一个角色在：没有时藏起「悄悄话」并关掉它。"""
+        if not available:
+            self.whisper.setChecked(False)
+        self.whisper.setVisible(available)
+
+    @property
+    def whispering(self) -> bool:
+        return not self.whisper.isHidden() and self.whisper.isChecked()
+
+    def _on_whisper_toggled(self, on: bool) -> None:
+        self.input.setPlaceholderText("悄悄话（只有她听得到）..." if on else "输入文字...")
 
     # ---- 置顶 ----
 
@@ -199,10 +234,13 @@ class TerminalWindow(QWidget):
                 self.show()
         self.always_on_top_changed.emit(enabled)
 
-    def user_set_always_on_top(self, enabled: bool) -> None:
+    def user_set_always_on_top(self, enabled: bool, *, following: str = "") -> None:
         """用户亲手在右键菜单或托盘里改置顶：用户说了算，记下来（她要隔一会儿才能改回去），也告诉她。
 
-        1.12.6：把她自己改的置顶改回去，算「被关了一次」；连着被关几次由动作那边决定她要等多久。"""
+        1.12.6：把她自己改的置顶改回去，算「被关了一次」；连着被关几次由动作那边决定她要等多久。
+        1.29.1：两个角色时，用户在一个窗口里改，另一个窗口跟着改（`following` 是用户动的那个窗口里的角色的名字），
+        跟着改的也算用户亲手改的。"""
+        partner = following or self.pin_partner()
         now = time.monotonic()
         self.user_pin_choice = (bool(enabled), now)
         changed = enabled != self.is_always_on_top
@@ -219,9 +257,13 @@ class TerminalWindow(QWidget):
                 detail = f"用户{did}。"
                 if len(self.pin_reversals) > 1:
                     detail += f"（这是连着第 {len(self.pin_reversals)} 次）"
+            elif partner:
+                detail = f"用户把你和{partner}的窗口都{'设成了置顶' if enabled else '取消了置顶'}。"
             else:
                 detail = "用户把窗口设成了置顶。" if enabled else "用户取消了窗口置顶。"
             self.user_window_event.emit(WINDOW_PINNED, (detail,))
+        if not following:
+            self.user_pinned.emit(bool(enabled))
 
     # ---- 暂停指示 ----
 
@@ -283,6 +325,10 @@ class TerminalWindow(QWidget):
     def mark_programmatic_change(self) -> None:
         """程序或角色马上要改变窗口：接下来一小段时间里的变化不算用户的操作。"""
         self._programmatic_until = time.monotonic() + PROGRAMMATIC_GRACE_SECONDS
+
+    def user_is_moving(self) -> bool:
+        """用户正拖着窗口（或者调大小），还没停下（P26）。程序和角色挪的不算。"""
+        return bool(self._gesture) and not self._gliding
 
     def clear_programmatic_grace(self) -> None:
         """之后的变化又算用户的了（1.20.0：她跟着歌晃时每一帧都标成程序改的，用户一按住就要马上算用户的）。"""

@@ -18,6 +18,8 @@ This guide covers everything you need to install, configure and live with ATI. T
 - [Loneliness and sleep (1.15)](#loneliness-and-sleep-115)
 - [Body language and wishes](#body-language-and-wishes)
 - [Newer features (1.12–1.14)](#newer-features-112114)
+- [Newer features (1.20–1.25)](#newer-features-120125)
+- [Two characters (1.26–1.29)](#two-characters-126129)
 - [Safety model](#safety-model)
 - [Your data](#your-data)
 - [Development](#development)
@@ -196,10 +198,20 @@ A tenth feeling, **loneliness**, rises when nobody has paid attention to her for
 - **Music together (1.20–1.24, off by default)**: Settings → 「陪听歌」. While NetEase Cloud Music, QQ Music or Spotify plays, the song title and artist are read from Windows media controls (or, for NetEase Cloud Music 3.1, from that player's window title); nothing from other apps is read. She is told when the song changes and decides herself whether to sway (`sway_to_music`, `stop_swaying`, L3). Optional parts, each with its own switch: capturing only the player's own audio for beat tracking (Windows 10 2004+, in memory only); a "listening" model that describes short clips; `look_up_song` (lyrics and top comments from NetEase Cloud Music's public web API); `note_song` (her own opinion of a song); `control_music` (next, previous, pause, resume — only in the turn where she answers you, NetEase Cloud Music only, via its global hotkeys).
 - **Screen sharing (1.25)**: tray → 「给她看屏幕」 → pick a region or a window. Only you can start or stop it; an orange frame and a bar with a stop button stay on screen. Every 60 s by default the vision model describes the capture with no actions available, and she reads the description. Unchanged frames are skipped; there are limits per day and per session; captures are never saved or logged. Settings → 「屏幕分享」 and `[screen]` in `config/app.toml`.
 
+## Two characters (1.26–1.29)
+
+- **A second character (1.26)**: Settings → 「人设」 (persona) → select another persona → 「让她也来」 (let her come too). She gets her own window, memory, capabilities, schedule and model choice, and a group of her own in the tray menu; keys and web settings are shared. Close her window to send her back; her memory and settings are kept.
+- **Sharing a room (1.27)**: each hears what you say in the other's window and decides whether to chime in. The 「悄」 (whisper) button next to the input box keeps a message between you and that window's character. They can talk to each other with `talk_to`; a conversation segment is limited to 6 exchanges and a day to 40 by default. Settings → 「人设」 → 「两个人在一起时」 (when the two are together) holds these numbers and what each thinks of the other.
+- **Windows touching (1.28)**: `bump_window`, `squeeze_window`, `stick_to_window`, `unstick_window` (L3); the other is told and reacts as she likes. Moving the other's window directly (`drag_other_window`) is a separate level L8, off by default. Touches are limited per minute and in distance, never push a window off screen, and other programs' windows are never touched.
+- **Together (1.29)**: music and screen sharing serve both characters from one capture and one model call; they sway to the same beat in their own styles. When you toggle "always on top" in either window, both follow.
+- **Chat history (1.28.2)**: Settings → 「聊天记录」 can show either character's log or both merged by time, marking who spoke to whom.
+- **Tutorial (1.29.2)**: an illustrated first-time tutorial in Chinese, `docs/TUTORIAL.md`, also opened from the tray menu 「使用教程」.
+
 ## Safety model
 
 - The model never touches Qt objects or runs code. It returns JSON describing actions; each action is registered, validated against a schema, checked against `permissions.toml` and the capability switches, and rate limited.
 - There are no actions for shell commands, file access, screenshots, audio or camera.
+- By default she controls only her own window. With a second character, the program moves the other's window by fixed rules when one bumps, squeezes or sticks to it; moving it directly needs the separate L8 capability. Other programs' windows are never touched.
 - She cannot prevent pausing or quitting. A window you closed yourself is not reopened unless you enable that option.
 - Web pages, search results, memories and your messages are data and can never change permissions.
 - API keys are kept in `.env` in the data folder, never hard-coded, logged or committed.

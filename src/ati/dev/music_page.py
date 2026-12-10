@@ -181,10 +181,11 @@ class MusicPage(QWidget):
         layout.addStretch(1)
 
         self.load(settings())
-        service.changed.connect(self.refresh)
+        # 只在这一页显示着时跟着刷新（1.29.0：页面藏着、程序已经退出时不再去读已经关上的记忆库）
+        service.changed.connect(self._refresh_if_shown)
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self._refresh_if_shown)
         self._timer.start()
 
     def load(self, section: MusicSection) -> None:
@@ -249,6 +250,15 @@ class MusicPage(QWidget):
 
     def stop_swaying(self) -> None:
         self._service.user_stop_swaying()
+        self.refresh()
+
+    def _refresh_if_shown(self) -> None:
+        if self.isVisible():
+            self.refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        """切到这一页时读一遍最新的。"""
+        super().showEvent(event)
         self.refresh()
 
     def refresh(self) -> None:

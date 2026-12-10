@@ -1,5 +1,61 @@
 # 版本变更记录 / Changelog
 
+## [1.29.2] · 图文教程 / Illustrated tutorial
+
+- 新增：给第一次用的人的图文教程 `docs/TUTORIAL.md`：从下载、填密钥、第一次说话，到换成自己的角色、叫第二个角色、出问题时看哪里，13 步，每步配程序窗口的截图。程序里也能打开：右键托盘图标 →「使用教程」（用浏览器打开程序自带的那一份）。
+
+English: an illustrated first-time tutorial (Chinese) in `docs/TUTORIAL.md`, also bundled with the program and opened from the tray menu 「使用教程」.
+
+## [1.29.1] · 两个窗口一起置顶 / Pin both windows together
+
+- 两个角色都在时，你在任何一个窗口的右键菜单或托盘里改「窗口置顶」，两个窗口一起改，两人都知道。她们自己置顶只改自己的窗口。
+- 修：程序开着时再双击启动，有时叫不出已经开着的窗口。
+
+English: with two characters, toggling "always on top" in either window applies to both. Fixed launching a second time sometimes not bringing the running window forward.
+
+## [1.29.0] · 一起听歌、一起看屏幕 / Listening and looking together
+
+- **一起听歌**：第二个角色也陪听歌。读播放器、录声音、交给「听歌」模型都只做一次，两人拿到同一首、同一份「听到的」；晃不晃、怎么晃、查歌词、记看法各自决定，口味记在各自的记忆里。两人踩同一个拍子，晃法各选各的；贴在一起时谁先晃谁带着，另一个窗口跟着动。设置只有一份，在主角色的「陪听歌」页。
+- **一起看屏幕**：一眼只截一次、只问一次「看图」模型，描述交给能看的每一个（暂停、免打扰、睡着的不给）；两个都不能看时不看。
+- 附加包可以知道第二个角色来了、走了（`host.on_companion`），接口版本不变。「遥控」附加包 1.2.0 起可以选作用在主角色、第二个角色或两个都。
+
+English: the second character now listens to music and looks at shared screens too. The player, the audio capture and the listening/vision models run once and both get the same description; each decides on her own what to do. They sway to the same beat in their own styles; when their windows are stuck together the one who started leads. Add-ons are told when the second character arrives or leaves (`host.on_companion`); the Remote add-on 1.2.0 can target either or both characters.
+
+## [1.28.2] · 两个角色的聊天记录 / Chat history with two characters
+
+- 「设置」→「聊天记录」：她对另一个角色说的话标「她 → 对方」，她听到的话用灰字插在那一轮前面；最上面「看谁的」可以看她的、对方的，或者两个人合在一起按时间排成一条，「找」也两份一起找。
+
+English: the chat history page marks who spoke to whom, shows what she overheard, and can show either character's log or both merged by time.
+
+## [1.28.1] · 修「她的变化」页 / Growth page fix
+
+- 修：「设置」→「她的变化」切过去时，那一块一直留着上一页的样子。
+
+English: fixed the Growth settings page keeping the previous page's picture.
+
+## [1.28.0] · 窗口碰来碰去 / Windows bumping into each other
+
+- 两个角色时，她可以用自己的窗口**撞**对方（对方被推开）、**挤**（挤到屏幕边会把对方挤小，不小于最小尺寸）、**贴上**（贴着时一个动另一个跟着动）、**分开**。被碰的那个会知道，一两秒后醒来自己决定躲开、推回去还是不理；被躲开了可以再追，一段最多 3 次。
+- **拉拽对方的窗口**是单独的一级能力 L8，默认不开放，要在「能力」页单独勾。
+- 每人每分钟最多碰几次、推多远都有上限，在「设置」→「人设」→「两个人在一起时」里改；你正拖着窗口、给对方按了暂停时碰不了；窗口不出屏幕；别的程序的窗口一律不碰。
+
+English: with two characters, each can bump, squeeze, stick to and unstick from the other's window; the other is told and decides how to react. Dragging the other's window is a separate capability (L8), off by default. All of it is rate- and distance-limited, never pushes windows off screen and never touches other programs' windows.
+
+## [1.27.0] · 两个角色：听得见、能对话 / Two characters: hearing and talking
+
+- 你在一个窗口里说话，另一个也听得到，等这个回完自己决定插不插话。输入框右边的「悄」：开着时这句话只有这个窗口的她知道。
+- 她俩会对对方说话（新动作 `talk_to`），一段最多 6 个来回、每天 40 个，可调；一个睡着时对方能吵醒她，一晚上最多 3 次。
+- 「设置」→「人设」→「两个人在一起时」：上面这些数字，和你写的「她眼中的对方」。对方说的话对她只是资料，越不过她自己的权限。
+
+English: the two characters share a room: each hears what you say to the other, you can whisper to one, and they can talk to each other (`talk_to`) within per-segment and per-day limits.
+
+## [1.26.0] · 第二个角色 / A second character
+
+- 「设置」→「人设」→ 选中另一个人设 →「让她也来」：她另开一个窗口，下次启动还在；关掉她的窗口她就回去，记忆和设置都留着。
+- 她有自己的记忆、能力、自主活动、作息、模型选择，托盘菜单里多一组她的；密钥、上网的设置共用。
+
+English: a second persona can join in her own window, with her own memory, capabilities, schedule and model choice; keys and web settings are shared.
+
 ## [1.25.1] · 屏幕分享：开了以后她的窗口打不了字 / Screen sharing locked her window
 
 - 修：从托盘「选一个窗口…」时，列表常常藏在别的窗口后面；再点一次就开出第二个，在第二个里选好以后，第一个还藏着，把她的窗口和「停」那一条都锁住了，停了也不行。现在这个列表不锁别的窗口、一直浮在最前面、同时只开一个；屏幕分享的提示也不锁别的窗口。

@@ -158,7 +158,7 @@ REDO_TEXT = """（程序说明）你刚才这次回复还没有显示出来。�
 
 
 #: 会在窗口里显示文字的动作
-_SPOKEN = ("type_text", "append_text", "shout")
+_SPOKEN = ("type_text", "append_text", "shout", "talk_to")
 
 
 def spoken_texts(actions: list[Any]) -> list[str]:

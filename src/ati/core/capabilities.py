@@ -6,7 +6,8 @@
 - 这里是「开放给角色的能力」：在上限之内，用户可以按等级或者逐项开放、收回，
   不用改配置文件，也不用重启。一个动作要同时被 permissions.toml 允许、并且作为能力开放，角色才能使用。
 
-能力等级只是一组预设（L0 只能打字、L1 会记事和等待 …… L6 学习：上网和自主学习，L7 电脑：工作区文件和系统动作），不是好感度，也不是技能树。
+能力等级只是一组预设（L0 只能打字、L1 会记事和等待 …… L6 学习：上网和自主学习，L7 电脑：工作区文件和系统动作，
+L8 拉拽另一个角色的窗口），不是好感度，也不是技能树。
 每一项能力都可以单独开放、收回。
 
 能力有两种：
@@ -55,7 +56,7 @@ class Level:
 #: 1.9.2 按用户的要求重排：她在设定上是真人，本来就会记事、会等，所以「自主经验」和「等待」放在 L1；
 #: 上网和自主学习合成一级「学习」。
 LEVELS: tuple[Level, ...] = (
-    Level("L0", "文字通信", "只能打字、读取用户输入", ("type_text", "append_text")),
+    Level("L0", "文字通信", "打字、读取用户输入；有另一个角色同住时，对她说话", ("type_text", "append_text", "talk_to")),
     Level(
         "L1",
         "自主经验",
@@ -67,10 +68,11 @@ LEVELS: tuple[Level, ...] = (
         "L3",
         "窗口身体",
         "开始探索移动、缩放和透明度；抖一下、跳一下，弹出来挡住屏幕；自己把窗口置顶；跟着用户放的歌晃，"
-        "看在放的歌的歌词和热评，记下自己对歌的看法；用户叫她时替用户切歌、暂停",
+        "看在放的歌的歌词和热评，记下自己对歌的看法；用户叫她时替用户切歌、暂停；"
+        "有另一个角色同住时，撞、挤、贴上她的窗口，和她分开",
         ("resize_window", "move_window", "set_opacity", "minimize", "restore", "show_window", "hide_window",
          "wiggle", "pop_out", "pop_back", "pin_window", "sway_to_music", "stop_swaying", "look_up_song", "note_song",
-         "control_music"),
+         "control_music", "bump_window", "squeeze_window", "stick_to_window", "unstick_window"),
     ),
     Level("L4", "环境感知", "了解时间、用户是否空闲及自身状态", ("observe_body", "get_time", "get_idle_state")),
     Level("L5", "互动", "给用户出选项、画可以点的小图，等用户来点；向用户要东西",
@@ -88,14 +90,26 @@ LEVELS: tuple[Level, ...] = (
         "看用户指定的文件夹、读里面的文件（文件内容只当资料）；锁屏、设闹钟、用默认浏览器打开网页",
         ("list_files", "read_file", "set_alarm", "cancel_alarm", "open_url", "lock_screen"),
     ),
+    # P26：动另一个角色的窗口。默认不开放（AGENTS.md「默认仅允许 AI 控制自己的窗口」）：用户在「能力」页单独勾上
+    Level("L8", "拉拽对方", "有另一个角色同住时，拉着她的窗口挪一段（一次多远、多久一次有上限）", ("drag_other_window",)),
 )
 LEVEL_KEYS = tuple(level.key for level in LEVELS)
+#: 后来才加进某一级的能力（1.27.0 起记下），和加进来的版本。保存的文件里没见过它们、而同一级别的都开放了，
+#: 读的时候就一起开放（她本来就有这一级）；见过以后用户收回了就不再自动开放。
+ADDED_LATER: dict[str, str] = {
+    "talk_to": "1.27.0",
+    "bump_window": "1.28.0",
+    "squeeze_window": "1.28.0",
+    "stick_to_window": "1.28.0",
+    "unstick_window": "1.28.0",
+}
 ALL_CAPABILITIES: tuple[str, ...] = tuple(name for level in LEVELS for name in level.capabilities)
 
 #: 给人看（也给角色看）的能力名称
 CAPABILITY_NAMES: dict[str, str] = {
     "type_text": "逐字打字",
     "append_text": "一下子写出一段字",
+    "talk_to": "对同住的另一个角色说话",
     "wait": "等待",
     "set_font_size": "改字号",
     "set_text_color": "改文字颜色",
@@ -117,6 +131,11 @@ CAPABILITY_NAMES: dict[str, str] = {
     "look_up_song": "看在放的歌的歌词和热评",
     "note_song": "记下对歌的看法",
     "control_music": "用户叫她时切歌、暂停",
+    "bump_window": "撞另一个角色的窗口",
+    "squeeze_window": "挤另一个角色的窗口",
+    "stick_to_window": "把窗口贴到另一个角色的窗口上",
+    "unstick_window": "和另一个角色的窗口分开",
+    "drag_other_window": "拉拽另一个角色的窗口",
     "observe_body": "观察自己的窗口",
     "get_time": "看时间",
     "get_idle_state": "知道电脑前有没有人",
@@ -265,12 +284,22 @@ class CapabilityManager(QObject):
         history = data.get("history")
         if isinstance(history, list):
             self._history = [item for item in history if isinstance(item, dict)][-MAX_HISTORY:]
-        return {name for name in granted if name in ALL_CAPABILITIES}
+        result = {name for name in granted if name in ALL_CAPABILITIES}
+        seen = data.get("seen")
+        seen = set(seen) if isinstance(seen, list) else set(ALL_CAPABILITIES) - set(ADDED_LATER)
+        for name in ADDED_LATER:
+            if name in seen:
+                continue
+            level = next(level for level in LEVELS if name in level.capabilities)
+            if all(other in result for other in level.capabilities if other != name and other not in ADDED_LATER):
+                result.add(name)
+                log.info("能力：%s 是后来加进 %s 的，%s 已经开放，一起开放", name, level.key, level.key)
+        return result
 
     def _save(self) -> None:
         if self.path is None:
             return
-        data = {"granted": list(self.granted), "history": self._history}
+        data = {"granted": list(self.granted), "seen": list(ALL_CAPABILITIES), "history": self._history}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.path.with_name(self.path.name + ".saving")

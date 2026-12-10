@@ -64,6 +64,12 @@ CAPABILITY_UNLOCKED = "capability_unlocked"
 #: 用户收回了角色的能力
 CAPABILITY_REVOKED = "capability_revoked"
 APP_SHUTDOWN = "app_shutdown"
+#: 两个角色（P25）：同住的另一个角色用 talk_to 对她说话
+HOUSEMATE_SPOKE = "housemate_spoke"
+#: 两个角色（P25）：她旁听到的话（用户对另一个说的、另一个说的）
+OVERHEARD = "overheard"
+#: 两个角色（P26）：另一个角色碰了她的窗口（撞、挤、贴上、拉拽），或者躲开了她、和她分开了
+HOUSEMATE_TOUCHED = "housemate_touched"
 
 #: 给模型看的事件说明
 EVENT_DESCRIPTIONS: dict[str, str] = {
@@ -92,6 +98,9 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     CAPABILITY_UNLOCKED: "用户给你开放了新的能力。",
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
     APP_SHUTDOWN: "程序准备退出。",
+    HOUSEMATE_SPOKE: "和你住在一起的另一个角色对你说话了（她说的话在「你听到的」里）。回不回、怎么回，由你决定。",
+    OVERHEARD: "你在旁边听到了房间里的话（在「你听到的」里）。插不插话、说不说，由你决定。",
+    HOUSEMATE_TOUCHED: "和你住在一起的另一个角色碰了你的窗口（撞、挤、贴上、拉拽），或者躲开了你、和你分开了。怎么回应由你决定。",
 }
 
 #: 由用户操作窗口引起的事件
@@ -100,7 +109,7 @@ WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WI
 #: （附加包登记的事件也会加进来，见下面的 register_observed，所以它是可以加东西的集合）
 OBSERVED_EVENTS: set[str] = set(WINDOW_EVENTS) | {
     USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED, ALARM_RANG,
-    WOKE_UP, MUSIC_PLAYING, SCREEN_SEEN, SCREEN_SHARE_ENDED,
+    WOKE_UP, MUSIC_PLAYING, SCREEN_SEEN, SCREEN_SHARE_ENDED, HOUSEMATE_SPOKE, HOUSEMATE_TOUCHED, OVERHEARD,
 }
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
 QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED, SCREEN_SHARE_ENDED})
@@ -110,6 +119,9 @@ RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
 WAKE_PRIORITY: list[str] = [
     APP_STARTED,
     WOKE_UP,
+    HOUSEMATE_SPOKE,
+    HOUSEMATE_TOUCHED,
+    OVERHEARD,
     ALARM_RANG,
     TASK_DUE,
     LEARNING_FINISHED,
@@ -171,6 +183,8 @@ class Event:
     details: tuple[str, ...] = ()
     #: 发生的时间（time.time()）
     at: float = field(default_factory=time.time)
+    #: 她听到的话（P25：同住的角色说的、旁听到的用户的话），一条一句。给模型看、记进她的记忆，不进日志
+    heard: tuple[str, ...] = ()
 
     @property
     def wakes(self) -> bool:

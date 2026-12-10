@@ -101,6 +101,16 @@ _SILENT_CODES = frozenset(
 )
 
 
+
+class _LabeledLog(logging.LoggerAdapter):
+    """在每一行前面加上「【名字】」。"""
+
+    def process(self, msg, kwargs):
+        return f"【{self.extra['label']}】{msg}", kwargs
+
+    def __init__(self, logger: logging.Logger, label: str) -> None:
+        super().__init__(logger, {"label": label})
+
 class Agent(QObject):
     #: 状态变化：idle / thinking / acting
     state_changed = Signal(str)
@@ -121,6 +131,13 @@ class Agent(QObject):
     #: 收下了用户的一条消息（点选项、点图也算，文字是交给她的那句）：在这条消息的那一轮做决定之前发出
     user_input = Signal(str)
 
+
+    #: 写日志用的（第二个角色的那一份会换成标着她名字的，见 set_log_label）
+    _log: "logging.Logger | logging.LoggerAdapter" = log
+
+    def set_log_label(self, label: str) -> None:
+        """两个角色写同一个日志时（P24）：这一份写的每一行前面标上「【名字】」。"""
+        self._log = _LabeledLog(log, label)
     def __init__(
         self,
         body: Body,
@@ -295,7 +312,7 @@ class Agent(QObject):
         chosen = surface.resolve(interaction_id, index)
         if chosen is None:
             return
-        log.info("用户点了互动 #%d 的第 %d 项（%s）", interaction_id, index + 1, chosen.kind)
+        self._log.info("用户点了互动 #%d 的第 %d 项（%s）", interaction_id, index + 1, chosen.kind)
         self._accept_user_input(choice_message(chosen))
 
     @property
@@ -332,7 +349,7 @@ class Agent(QObject):
             self._reply_timer.start(wait)  # 又来了一条：从这条开始重新等
         else:
             self._reply_timer.stop()
-        log.debug("收到用户消息（%d 个字符），当前状态 %s，%d 毫秒后开始回", len(text), self._state, wait)
+        self._log.debug("收到用户消息（%d 个字符），当前状态 %s，%d 毫秒后开始回", len(text), self._state, wait)
         self._start_preparing()
         if self._state == STATE_IDLE:
             self._begin_turn()
@@ -343,7 +360,7 @@ class Agent(QObject):
                 # 用户消息优先：自主活动中还没开始的动作不再执行，正在输出的那一段让它说完
                 cancelled = self._executor.cancel_queued_in_batch(self._batch_id, CODE_CANCELLED_BY_NEW_EVENT)
                 if cancelled:
-                    log.info("收到用户消息：自主活动中还没开始的 %d 个动作不再执行", cancelled)
+                    self._log.info("收到用户消息：自主活动中还没开始的 %d 个动作不再执行", cancelled)
             self._interrupt_wait()
 
     def _can_rethink(self) -> bool:
@@ -375,7 +392,7 @@ class Agent(QObject):
         self._current_request = None
         self._before_reminder = None
         self._batch_id = None
-        log.info("第 %d 轮：她还没开口，用户又发来了消息：放下这次的请求，等用户发完合在一起重新想", turn.number)
+        self._log.info("第 %d 轮：她还没开口，用户又发来了消息：放下这次的请求，等用户发完合在一起重新想", turn.number)
         self._set_state(STATE_IDLE)
         self.turn_discarded.emit(turn)
 
@@ -390,7 +407,7 @@ class Agent(QObject):
         if self._body.is_paused or self._state != STATE_IDLE:
             # 暂停中，或者正在处理别的事件：不另外唤醒。窗口事件留到下一轮一并告诉角色；
             # 定时唤醒不需要补上——这一轮结束后调度器会重新安排下一次。
-            log.info("%s，这次自主唤醒不单独处理", "暂停中" if self._body.is_paused else "正在处理别的事件")
+            self._log.info("%s，这次自主唤醒不单独处理", "暂停中" if self._body.is_paused else "正在处理别的事件")
             self._carry.extend(event for event in events if event.type in OBSERVED_EVENTS)
             return
         self._pending_events.extend(events)
@@ -412,10 +429,10 @@ class Agent(QObject):
             if self._request_id is not None:
                 self._runner.cancel(self._request_id)
                 self._request_id = None
-            log.info("用户停止了当前活动：取消了正在等待的模型回应")
+            self._log.info("用户停止了当前活动：取消了正在等待的模型回应")
             self._fail_turn(FAILURE_STOPPED, None)
         elif self._state == STATE_ACTING and self._batch_id is not None:
-            log.info("用户停止了当前活动：取消正在执行的动作")
+            self._log.info("用户停止了当前活动：取消正在执行的动作")
             self._executor.cancel_batch(self._batch_id)
 
     @staticmethod
@@ -428,7 +445,7 @@ class Agent(QObject):
         if self._request_id is not None:
             self._runner.cancel(self._request_id)
             self._request_id = None
-        log.info("收到用户消息：放弃正在进行的自主唤醒")
+        self._log.info("收到用户消息：放弃正在进行的自主唤醒")
         self._fail_turn(FAILURE_YIELDED, None)
 
     def shutdown(self) -> None:
@@ -476,21 +493,23 @@ class Agent(QObject):
             self._turn_observed = list(observed)
             dropped = [event.type for event in self._pending_events if event.type not in OBSERVED_EVENTS]
             if dropped:
-                log.info("先处理用户消息，排队中的自主唤醒不再单独处理：%s", "、".join(dropped))
+                self._log.info("先处理用户消息，排队中的自主唤醒不再单独处理：%s", "、".join(dropped))
             self._pending_events.clear()
-            turn = self._conversation.begin(USER_MESSAGE, texts, tuple(describe_event(e) for e in observed))
+            turn = self._conversation.begin(
+                USER_MESSAGE, texts, tuple(describe_event(e) for e in observed), _heard(observed)
+            )
         else:
             events = self._carry + self._pending_events
             self._pending_events.clear()
             reason = self._autonomy_gate() if self._autonomy_gate is not None else None
             if reason is not None:
-                log.info("不处理自主唤醒：%s", reason)
+                self._log.info("不处理自主唤醒：%s", reason)
                 self._carry = [event for event in events if event.type in OBSERVED_EVENTS]
                 return
             self._carry = []
             self._turn_first_at = None
             self._turn_observed = []
-            turn = self._conversation.begin(primary_type(events), (), tuple(describe_event(e) for e in events))
+            turn = self._conversation.begin(primary_type(events), (), tuple(describe_event(e) for e in events), _heard(events))
         self._turn = turn
         self._attempts = 0
         self._first_try = None
@@ -536,7 +555,7 @@ class Agent(QObject):
         try:
             self._prepare(tuple(self._pending), list(history), lambda: self._on_prepared(key))
         except Exception:  # noqa: BLE001 - 准备不了也要能接着回话
-            log.exception("开始一轮之前的准备出错，这一次不等它")
+            self._log.exception("开始一轮之前的准备出错，这一次不等它")
             self._on_prepared(key)
         finally:
             self._in_prepare_call = False
@@ -572,7 +591,7 @@ class Agent(QObject):
         if turn is None:
             return
         turn.failure = reason
-        log.warning("第 %d 轮没有得到有效的决定：%s", turn.number, reason)
+        self._log.warning("第 %d 轮没有得到有效的决定：%s", turn.number, reason)
         if notice:
             self.notice.emit(notice)
         self._finish_turn()
@@ -629,7 +648,7 @@ class Agent(QObject):
         turn.attempts += 1
         self._current_request = request
         self._request_id = self._runner.submit(request)
-        log.info(
+        self._log.info(
             "第 %d 轮（%s）：向模型后端 %s 发出请求（第 %d/%d 次，%d 条消息）",
             turn.number,
             turn.event,
@@ -665,13 +684,13 @@ class Agent(QObject):
         if problems and response.truncated:
             problems.append(TRUNCATED_HINT)
 
-        log.debug("第 %d 轮：模型原始输出：%s", turn.number, response.text)
+        self._log.debug("第 %d 轮：模型原始输出：%s", turn.number, response.text)
         self.model_output.emit(turn, response.text, "；".join(problems))
 
         if problems and self._use_first_try(turn, "无法执行：" + "；".join(problems)):
             return
         if problems:
-            log.warning("第 %d 轮：模型的输出无法执行：%s", turn.number, "；".join(problems))
+            self._log.warning("第 %d 轮：模型的输出无法执行：%s", turn.number, "；".join(problems))
             if self._attempts < self.max_attempts:
                 self._send(self._correction_request(response.text, problems))
             else:
@@ -696,13 +715,13 @@ class Agent(QObject):
         try:
             note = self._reminder(list(decision.actions))
         except Exception:  # noqa: BLE001 - 查不了就当没有
-            log.exception("第 %d 轮：检查她是不是说了却没做时出错", turn.number)
+            self._log.exception("第 %d 轮：检查她是不是说了却没做时出错", turn.number)
             return False
         if not note:
             return False
         self._reminded = True
         self._before_reminder = (decision, response)
-        log.info("第 %d 轮：她说了却没做，把这件事告诉她，让她重新输出一次：%s", turn.number, " ".join(note.split())[:80])
+        self._log.info("第 %d 轮：她说了却没做，把这件事告诉她，让她重新输出一次：%s", turn.number, " ".join(note.split())[:80])
         assert self._base_request is not None
         messages = list(self._base_request.messages)
         messages.append(LLMMessage(role="assistant", content=response.text.strip()[:MAX_ECHOED_OUTPUT_CHARS]))
@@ -725,7 +744,7 @@ class Agent(QObject):
             if findings and self._plain_talk.needs_redo(score):
                 self._first_try = (decision, score, response)
                 turn.plain_talk["redone"] = True
-                log.info("第 %d 轮：话里的 AI 腔 %.1f 分（%s），让她重说一次",
+                self._log.info("第 %d 轮：话里的 AI 腔 %.1f 分（%s），让她重说一次",
                          turn.number, score, "；".join(item.text for item in findings))
                 self._send(self._plain_talk_request(response.text, findings))
                 return None
@@ -734,10 +753,10 @@ class Agent(QObject):
         turn.plain_talk = {**(turn.plain_talk or {}), "score_after": score,
                            "findings_after": [item.text for item in findings]}
         if first[1] < score:
-            log.info("第 %d 轮：重说的那次 %.1f 分，比第一次（%.1f 分）还多，用第一次的", turn.number, score, first[1])
+            self._log.info("第 %d 轮：重说的那次 %.1f 分，比第一次（%.1f 分）还多，用第一次的", turn.number, score, first[1])
             turn.plain_talk["used"] = "first"
             return first[0], first[2]
-        log.info("第 %d 轮：重说之后 %.1f 分（第一次 %.1f 分）", turn.number, score, first[1])
+        self._log.info("第 %d 轮：重说之后 %.1f 分（第一次 %.1f 分）", turn.number, score, first[1])
         turn.plain_talk["used"] = "second"
         return decision, response
 
@@ -748,10 +767,10 @@ class Agent(QObject):
             if before is None:
                 return False
             self._before_reminder = None
-            log.warning("第 %d 轮：让她重新输出的那次没成（%s），用原来那次", turn.number, why)
+            self._log.warning("第 %d 轮：让她重新输出的那次没成（%s），用原来那次", turn.number, why)
             self._accept(turn, before[0], before[1])
             return True
-        log.warning("第 %d 轮：重说的那次没成（%s），用第一次的", turn.number, why)
+        self._log.warning("第 %d 轮：重说的那次没成（%s），用第一次的", turn.number, why)
         decision, _score, response = self._first_try
         self._first_try = None
         if turn.plain_talk is not None:
@@ -777,7 +796,7 @@ class Agent(QObject):
         turn.decision = decision
         turn.provider = f"{response.provider}/{response.model}"
         usage = response.usage
-        log.info(
+        self._log.info(
             "第 %d 轮：模型决定执行 %d 个动作%s（输入 %d / 输出 %d tokens，输入里缓存命中 %d）",
             turn.number,
             len(decision.actions),
@@ -820,7 +839,7 @@ class Agent(QObject):
         if self._use_first_try(turn, f"请求失败：{error}"):
             return
         will_retry = error.retryable and self._attempts < self.max_attempts
-        log.warning(
+        self._log.warning(
             "第 %d 轮：模型请求失败（第 %d/%d 次，%s）：%s",
             turn.number, self._attempts, self.max_attempts, error.kind, error,
         )
@@ -871,7 +890,7 @@ class Agent(QObject):
             and self._running_action[0] == self._batch_id
             and self._running_action[2] == "wait"
         ):
-            log.info("等待期间收到用户消息：结束等待，取消这一批中尚未执行的动作")
+            self._log.info("等待期间收到用户消息：结束等待，取消这一批中尚未执行的动作")
             self._executor.cancel_batch(self._batch_id, CODE_CANCELLED_BY_NEW_EVENT)
 
     @Slot(int, object)
@@ -890,7 +909,7 @@ class Agent(QObject):
                 if not result.ok and result.code not in _SILENT_CODES:
                     self.notice.emit(ACTION_FAILED_NOTICE.format(message=result.message))
         failed = sum(1 for result in results if not result.ok)
-        log.info("第 %d 轮：%d 个动作执行结束，其中 %d 个没有成功", turn.number, len(results), failed)
+        self._log.info("第 %d 轮：%d 个动作执行结束，其中 %d 个没有成功", turn.number, len(results), failed)
         self._finish_turn()
         if self._body.is_paused:
             self._drop_pending()
@@ -906,7 +925,7 @@ class Agent(QObject):
             if self._request_id is not None:
                 self._runner.cancel(self._request_id)
                 self._request_id = None
-            log.info("用户暂停：取消了正在进行的模型请求")
+            self._log.info("用户暂停：取消了正在进行的模型请求")
             notice = None if self._pending or self._is_autonomous(self._turn) else PENDING_CANCELLED_NOTICE
             self._fail_turn(FAILURE_PAUSED, notice)
         self._drop_pending()
@@ -919,6 +938,11 @@ def choice_message(chosen: Interaction) -> str:
     if chosen.kind == CHOICES:
         return CHOICE_MESSAGE.format(option=chosen.options[0])
     return PICTURE_MESSAGE.format(label=f"「{chosen.label}」" if chosen.label else "")
+
+
+def _heard(events) -> tuple[str, ...]:
+    """这些事件里她听到的话（P25）。"""
+    return tuple(line for event in events for line in getattr(event, "heard", ()))
 
 
 def describe_event(event: Event) -> str:

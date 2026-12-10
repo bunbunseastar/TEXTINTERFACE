@@ -32,6 +32,9 @@ from ati.body.base import Body
 from ati.core.conversation import Turn
 from ati.core.events import (
     APP_STARTED,
+    HOUSEMATE_SPOKE,
+    HOUSEMATE_TOUCHED,
+    OVERHEARD,
     SCHEDULED_WAKE,
     USER_MESSAGE,
     OBSERVED_EVENTS,
@@ -75,6 +78,9 @@ FOLLOW_UP_SECONDS = 2.0
 #: 再醒来一次的原因里固定的部分（用来认出「这一轮就是这样醒来的」）
 FOLLOW_UP_MARK = "，结果在上一次动作的执行结果里。"
 FOLLOW_UP_REASON = "你上一次用了 {actions}" + FOLLOW_UP_MARK
+#: 两个角色（P25）：同住的她对你说话时，过这么多秒就醒来接话，不等「最短间隔」——
+#: 正在聊的一段要接得上。聊多少由「一段最多几个来回」「每天最多几个来回」和每天的调用次数管着
+HOUSEMATE_REPLY_SECONDS = 1.0
 #: 上网这类要好几步的动作（搜索 → 读网页 → 再读一个）：结果醒来之后又用了它们，最多再这样接着醒几次。
 #: 其余的（recall 等）结果醒来之后不再接着醒（避免一直回想下去）。
 MAX_FOLLOW_UP_CHAIN = 3
@@ -127,12 +133,29 @@ def format_duration(seconds: float) -> str:
     return f"{hours} 小时 {minutes} 分" if minutes else f"{hours} 小时"
 
 
+
+class _LabeledLog(logging.LoggerAdapter):
+    """在每一行前面加上「【名字】」。"""
+
+    def process(self, msg, kwargs):
+        return f"【{self.extra['label']}】{msg}", kwargs
+
+    def __init__(self, logger: logging.Logger, label: str) -> None:
+        super().__init__(logger, {"label": label})
+
 class Scheduler(QObject):
     #: 该唤醒角色了：(tuple[Event, ...])
     wake = Signal(object)
     #: 状态变了（给界面刷新用）
     status_changed = Signal()
 
+
+    #: 写日志用的（第二个角色的那一份会换成标着她名字的，见 set_log_label）
+    _log: "logging.Logger | logging.LoggerAdapter" = log
+
+    def set_log_label(self, label: str) -> None:
+        """两个角色写同一个日志时（P24）：这一份写的每一行前面标上「【名字】」。"""
+        self._log = _LabeledLog(log, label)
     def __init__(
         self,
         bus: EventBus,
@@ -296,7 +319,7 @@ class Scheduler(QObject):
         self._settings = settings
         if save and self._store is not None:
             self._store.save(settings, self._base_settings)
-        log.info(
+        self._log.info(
             "自主活动设置：%s，间隔 %d–%d 秒（默认 %d 秒），每日上限 %s",
             "开启" if settings.enabled else "关闭",
             settings.min_wake_seconds,
@@ -321,11 +344,11 @@ class Scheduler(QObject):
         self._dnd_timer.stop()
         if minutes is None:
             self._dnd_until = math.inf
-            log.info("免打扰：开启，直到用户手动关闭")
+            self._log.info("免打扰：开启，直到用户手动关闭")
         else:
             self._dnd_until = self._now() + minutes * 60.0
             self._start_long_timer(self._dnd_timer, minutes * 60.0)
-            log.info("免打扰：开启 %s，到 %s", format_duration(minutes * 60), format_clock(self._dnd_until))
+            self._log.info("免打扰：开启 %s，到 %s", format_duration(minutes * 60), format_clock(self._dnd_until))
         self.status_changed.emit()
 
     def clear_do_not_disturb(self) -> None:
@@ -333,7 +356,7 @@ class Scheduler(QObject):
             return
         self._dnd_until = None
         self._dnd_timer.stop()
-        log.info("免打扰：结束")
+        self._log.info("免打扰：结束")
         if self._settings.enabled and not self._timer.isActive():
             self._schedule(self._settings.default_wake_seconds, "免打扰刚刚结束。")
         self.status_changed.emit()
@@ -346,7 +369,7 @@ class Scheduler(QObject):
         """立刻唤醒一次（「自主活动」页的「立即唤醒」）。仍然受暂停、开关、免打扰和每日次数限制。"""
         reason = self.blocked_reason()
         if reason is not None:
-            log.info("没有立即唤醒：%s", reason)
+            self._log.info("没有立即唤醒：%s", reason)
             return False
         self._fire((Event(SCHEDULED_WAKE, (note,)),))
         return True
@@ -358,7 +381,7 @@ class Scheduler(QObject):
             return False
         reason = self.blocked_reason()
         if reason is not None:
-            log.info("她睡醒了，但现在不单独唤醒：%s", reason)
+            self._log.info("她睡醒了，但现在不单独唤醒：%s", reason)
             self._pending.append(event)
             if self._settings.enabled and not self._timer.isActive() and not self._body.is_paused:
                 self._schedule(self._settings.default_wake_seconds, "你睡醒之后的第一次唤醒。")
@@ -477,7 +500,7 @@ class Scheduler(QObject):
             self._paused_remaining = max(0.0, seconds)
         else:
             self._start_long_timer(self._timer, seconds)
-        log.info("下一次自主唤醒：%s 后（%s）", format_duration(seconds), format_clock(self._next_wake_at))
+        self._log.info("下一次自主唤醒：%s 后（%s）", format_duration(seconds), format_clock(self._next_wake_at))
         self.status_changed.emit()
 
     def _stop_timer(self) -> None:
@@ -492,13 +515,18 @@ class Scheduler(QObject):
         """有窗口事件在等：最早在「事件发生后稍等片刻」且「离上次自主唤醒满最短间隔」时唤醒。"""
         settings = self._settings
         now = self._now()
-        earliest = now + settings.window_event_delay_seconds
-        if self._last_wake_at is not None:
-            earliest = max(earliest, self._last_wake_at + settings.min_wake_seconds)
+        types = {event.type for event in self._pending}
+        if HOUSEMATE_SPOKE in types or HOUSEMATE_TOUCHED in types:
+            # 她俩正在聊：对方说完就接上（P25 用户反馈：等最短间隔太慢，「都要等到对方下一次唤醒才会接上」）；
+            # 被对方碰了窗口也一样（P26）
+            earliest = now + HOUSEMATE_REPLY_SECONDS
+        else:
+            earliest = now + settings.window_event_delay_seconds
+            if self._last_wake_at is not None:
+                earliest = max(earliest, self._last_wake_at + settings.min_wake_seconds)
         if self._timer.isActive() and self._next_wake_at is not None and self._next_wake_at <= earliest:
             return
         self._next_wake_at = earliest
-        types = {event.type for event in self._pending}
         if WOKE_UP in types:
             self._next_reason = "你睡醒了。"
         elif ALARM_RANG in types:
@@ -511,6 +539,12 @@ class Scheduler(QObject):
             self._next_reason = "你想要的东西有了回音。"
         elif SCREEN_SEEN in types:
             self._next_reason = "用户给你看的屏幕又看了一眼。"
+        elif HOUSEMATE_SPOKE in types:
+            self._next_reason = "和你住在一起的她对你说话了。"
+        elif HOUSEMATE_TOUCHED in types:
+            self._next_reason = "和你住在一起的她碰了你的窗口。"
+        elif OVERHEARD in types:
+            self._next_reason = "你在旁边听到了房间里的话。"
         elif MUSIC_PLAYING in types:
             self._next_reason = "用户在放歌。"
         elif extra := next((item for kind, item in EXTRA_EVENTS.items() if kind in types), None):
@@ -547,12 +581,12 @@ class Scheduler(QObject):
         self._stop_timer()
         self._next_reason = ""
         self._last_wake_at = self._now()
-        log.info("自主唤醒：%s", "、".join(event.type for event in events))
+        self._log.info("自主唤醒：%s", "、".join(event.type for event in events))
         self.wake.emit(events)
         self.status_changed.emit()
 
     def _on_blocked(self, reason: str) -> None:
-        log.info("到了唤醒时间，但没有唤醒：%s", reason)
+        self._log.info("到了唤醒时间，但没有唤醒：%s", reason)
         self._stop_timer()
         if reason == BLOCK_BUDGET:
             tomorrow = dt.datetime.combine(dt.date.today() + dt.timedelta(days=1), dt.time())
@@ -576,13 +610,21 @@ class Scheduler(QObject):
         if event.type in OBSERVED_EVENTS:
             extra = EXTRA_EVENTS.get(event.type)
             if self.asleep() and (
-                event.type in WINDOW_EVENTS or event.type in (USER_RETURNED, MUSIC_PLAYING, SCREEN_SEEN)
+                event.type in WINDOW_EVENTS or event.type in (USER_RETURNED, MUSIC_PLAYING, SCREEN_SEEN, OVERHEARD)
                 or (extra is not None and extra.lost_when_asleep)
             ):
                 return  # 她睡着了，不知道这些；不留到醒来再说
             self._pending.append(event)
             if event.type not in QUIET_OBSERVED_EVENTS and self.blocked_reason(ignore_hidden=True) is None:
                 self._pull_in_for_events()
+
+    def hold(self, event: Event) -> None:
+        """记下一件事，不为它唤醒（P25：旁听到的话、聊够了以后对方说的话）。下一次醒来、或者用户对她说话时一并告诉她。"""
+        if self._closed:
+            return
+        if self.asleep() and event.type == OVERHEARD:
+            return  # 她睡着了，没听到
+        self._pending.append(event)
 
     def take_pending(self) -> list[Event]:
         """把还没交给角色的窗口事件、环境事件拿走（用户消息那一轮会一并告诉角色）。"""
@@ -600,7 +642,7 @@ class Scheduler(QObject):
             if self._timer.isActive() and self._next_wake_at is not None:
                 self._paused_remaining = max(0.0, self._next_wake_at - self._now())
             self._timer.stop()
-            log.info("暂停：自主唤醒停止")
+            self._log.info("暂停：自主唤醒停止")
         else:
             remaining = self._paused_remaining
             self._paused_remaining = None

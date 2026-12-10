@@ -31,6 +31,7 @@ from ati.memory.actions import (
 from ati.memory.dynamics import EMOTIONS
 from ati.memory.retrieval import describe_reason
 from ati.memory.store import (
+    remembered_details,
     CATEGORIES,
     DIARY_LEVELS,
     KINDS,
@@ -189,7 +190,7 @@ class MemoryService:
             event_id = self._recorded.get((turn.number, turn.at))  # 已经保存过的一轮：就是保存时的那个事件
             if event_id is not None:
                 return event_id
-            event_id = self.store.record_event(turn.event, turn.details, at=turn.at, turn=turn.number)
+            event_id = self.store.record_event(turn.event, remembered_details(turn), at=turn.at, turn=turn.number)
             self._event_ids[turn.number] = event_id
         return event_id
 

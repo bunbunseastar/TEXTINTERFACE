@@ -30,39 +30,46 @@ from ati.web.actions import WEB_ACTION_NAMES
 from ati.computer.actions import COMPUTER_ACTION_NAMES
 from ati.emotion.slumber import GO_TO_SLEEP
 from ati.music.service import MUSIC_ACTIONS
+from ati.housemate import TALK_TO
+from ati.window_touch import DRAG_OTHER_WINDOW, TOUCH_ACTIONS
 
 
 def test_levels_cover_every_action_exactly_once():
     every_action = (
         set(ACTION_NAMES) | set(ENVIRONMENT_ACTION_NAMES) | set(MEMORY_ACTION_NAMES) | set(INTERACTION_ACTIONS)
         | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES) | set(BODY_LANGUAGE_ACTIONS) | {WANT}
-        | set(COMPUTER_ACTION_NAMES) | set(MUSIC_ACTIONS)
+        | set(COMPUTER_ACTION_NAMES) | set(MUSIC_ACTIONS) | {TALK_TO} | set(TOUCH_ACTIONS)
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
     assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION, GO_TO_SLEEP}
     assert set(CAPABILITY_NAMES) == set(ALL_CAPABILITIES)
-    assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7"]
+    assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"]
 
 
 def test_levels_follow_the_users_order():
     # 1.9.2 用户要求：她在设定上是真人，本来就会记事、会等，所以自主经验和等待放在 L1；上网和自主学习合成 L6「学习」
-    assert capabilities_up_to("L0") == ("type_text", "append_text")
+    assert capabilities_up_to("L0") == ("type_text", "append_text", "talk_to")
     assert set(capabilities_up_to("L1")) == {
-        "type_text", "append_text", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION,
+        "type_text", "append_text", "talk_to", "wait", "remember", "recall", "finish_task", SCHEDULE_WAKE, FEEL_EMOTION,
         GO_TO_SLEEP,  # 1.15.0：她在设定上是真人，本来就会睡觉
     }
     assert "set_font_size" in capabilities_up_to("L2") and "set_font_size" not in capabilities_up_to("L1")
     assert "move_window" in capabilities_up_to("L3") and "move_window" not in capabilities_up_to("L2")
     assert {"observe_body", "get_time", "get_idle_state"} <= set(capabilities_up_to("L4"))
     assert "get_time" not in capabilities_up_to("L3")
-    assert capabilities_up_to("L7") == ALL_CAPABILITIES
-    assert set(capabilities_up_to("L6")) == set(ALL_CAPABILITIES) - set(COMPUTER_ACTION_NAMES)
+    assert capabilities_up_to("L8") == ALL_CAPABILITIES
+    # P26：拉拽对方的窗口单独一级 L8，调到 L7 也不开放（默认只能控制自己的窗口）
+    assert DRAG_OTHER_WINDOW not in capabilities_up_to("L7") and level_of(DRAG_OTHER_WINDOW) == "L8"
+    assert all(level_of(name) == "L3" for name in TOUCH_ACTIONS if name != DRAG_OTHER_WINDOW)
+    assert set(capabilities_up_to("L7")) == set(ALL_CAPABILITIES) - {DRAG_OTHER_WINDOW}
+    assert set(capabilities_up_to("L6")) == set(ALL_CAPABILITIES) - set(COMPUTER_ACTION_NAMES) - {DRAG_OTHER_WINDOW}
     assert set(capabilities_up_to("L5")) == (
         set(ALL_CAPABILITIES) - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES) - set(COMPUTER_ACTION_NAMES)
+        - {DRAG_OTHER_WINDOW}
     )
     assert set(capabilities_up_to("L4")) == (
         set(ALL_CAPABILITIES) - set(INTERACTION_ACTIONS) - {WANT} - set(WEB_ACTION_NAMES) - set(LEARNING_ACTION_NAMES)
-        - set(COMPUTER_ACTION_NAMES)
+        - set(COMPUTER_ACTION_NAMES) - {DRAG_OTHER_WINDOW}
     )
     # P16：喊一句在 L2，抖一下和弹出来在 L3，向用户要东西在 L5
     assert level_of("shout") == "L2" and level_of("wiggle") == "L3" and level_of("pop_out") == "L3"
@@ -72,7 +79,7 @@ def test_levels_follow_the_users_order():
     # P17：电脑是新的一级 L7，默认的初始等级（L5）不含它
     assert all(level_of(name) == "L7" for name in COMPUTER_ACTION_NAMES)
     with pytest.raises(ValueError):
-        capabilities_up_to("L8")
+        capabilities_up_to("L9")
 
 
 def test_level_l7_is_the_computer_and_not_on_by_default():
@@ -142,7 +149,7 @@ def test_unknown_names_in_the_file_are_ignored(tmp_path):
 def test_without_data_dir_nothing_is_written(tmp_path):
     manager = CapabilityManager(None, initial_level="L0")
     manager.set_granted("wait", False)
-    assert manager.granted == ("type_text", "append_text") and manager.path is None
+    assert manager.granted == ("type_text", "append_text", "talk_to") and manager.path is None
 
 
 # ---- 和动作权限的关系 ----

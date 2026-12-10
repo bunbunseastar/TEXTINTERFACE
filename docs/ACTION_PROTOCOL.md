@@ -44,6 +44,12 @@
 | --- | --- | --- | --- | --- |
 | `type_text` | `text`（文字，必填）<br>`speed`（数字，选填） | 文字 1–20000 字符<br>速度 1–2000，单位「字符/秒」，不填用配置的默认速度；超过 `max_typing_speed` 时按上限 | 另起一行逐字输出（窗口里的一条消息）。输出完才算完成 | `characters`、`speed`、`clamped` |
 | `append_text` | `text`（文字，必填） | 1–20000 字符 | 另起一行整段立即输出 | `characters` |
+| `talk_to` | `text`（文字，必填） | 1–20000 字符，超过 `max_text_length` 拒绝 | 1.27.0，只有叫了第二个角色出来时才有。对同住的另一个角色说一句话：像 `type_text` 一样逐字打在她自己的窗口里，打完对方才听到（她那边多一个 `housemate_spoke` 事件，话在「你听到的」里）。一段最多 N 个来回、每天最多 M 个来回（「人设」页「两个人在一起时」，默认 6、40）：到了话照样递过去，但对方不为它醒。对方睡着时可以吵醒她（一晚上最多几次，默认 3；对方暂停、免打扰、自主活动关着时吵不醒）。拒绝：没有另一个角色（`no_housemate`） | `characters`、`to`（她的名字）、`note`（她那边怎么样：听到了、被吵醒了、睡着没吵醒、聊够了不会马上回） |
+| `bump_window` | `force`（`light` / `medium` / `hard`，默认 `medium`） | 推开距离 = 「撞一下（中）」× 0.5 / 1 / 1.75（默认 80 像素） | 1.28.0，只有叫了第二个角色出来时才有。她的窗口冲过去和对方边对边撞上，对方的窗口被推开（不出屏幕，到边上就停），她弹回 16 像素。对方多一个 `housemate_touched` 事件（「X 用她的窗口从你的左边撞了你一下」）。拒绝：没有另一个角色（`no_housemate`）、对方被暂停或窗口收起来了、最大化着（`other_unavailable`）、用户正拖着任何一个窗口（`user_holding`）、每分钟次数到了（`touch_limit`，默认 4）、两人贴着（`stuck_together`）、被躲开后追够了（`chase_limit`，默认一段 3 次）。用户拖住窗口时中途停下（`cancelled_by_user`） | `to`、`pushed`（推开几像素）、`shrunk`（0）、`note` |
+| `squeeze_window` | 无 | 一次最多推开「挤一次最多」（默认 120 像素） | 1.28.0。贴过去以后约 1.5 秒慢慢推；对方被推到屏幕边上时，剩下的距离把她的窗口挤小（不小于最小尺寸）。拒绝同 `bump_window`（贴着时可以挤） | `to`、`pushed`、`shrunk`（挤小了几像素）、`note` |
+| `stick_to_window` | 无 | — | 1.28.0。她的窗口挪过去和对方边对边贴上（至少 60 像素的边对着）。贴着时一个窗口挪了（她自己挪、抖、被拉），另一个跟着挪同样的距离，不出屏幕；用户拖着其中一个、谁的窗口收起来了，就分开（两人都知道，不为此醒）。本来就贴着时直接成功（`already`） | `to`、`already`、`note` |
+| `unstick_window` | 无 | — | 1.28.0。和对方分开，她的窗口往外挪 24 像素。对方知道（不为此醒）；她正被追着时，算她躲开了。没贴着时什么都不做 | `was_stuck`、`note` |
+| `drag_other_window` | `dx`、`dy`（整数，-4000–4000） | 一次最多「拉拽一次最多」（默认 200 像素，超过按方向缩短），两次之间至少隔「两次拉拽至少隔」（默认 30 秒，`drag_interval`） | 1.28.0。能力单独一级 L8「拉拽对方」，默认不开放，调等级不会打开它。平滑地把对方的窗口挪一段，不出屏幕。其余拒绝同 `bump_window` | `to`、`pushed`（挪了几像素）、`note` |
 | `clear_text` | 无 | — | 清空显示区域。字号和颜色设置保留 | 无 |
 | `resize_window` | `width`、`height`（整数，必填） | 1–10000 | 调整内容区域大小（像素）。平滑变化（`animation_ms`），到位后才算完成 | `width`、`height`、`requested_width`、`requested_height`、`clamped` |
 | `move_window` | `x`、`y`（整数，必填） | ±100000 | 把窗口（含标题栏）左上角移到屏幕坐标。平滑移动，到位后才算完成 | `x`、`y`、`requested_x`、`requested_y`、`clamped` |
@@ -290,7 +296,7 @@ Phase 6 追加了 `get_time`、`get_idle_state` 两个感知动作（见下面�
 
 | 动作 | 等级 | 参数 | 作用和限制 |
 | --- | --- | --- | --- |
-| `sway_to_music` | L3 | `style`（`sway` 左右轻轻摇 / `figure8` 横着画八字 / `swing` 像荡秋千 / `ellipse` 慢慢画椭圆 / `shuffle` 爵士摇摆 / `drift` 慢慢转着圈飘；1.21.0 去掉了 `nod`、`bounce`）、`amplitude`（像素，2–200，可以不填） | 跟着在放的歌晃窗口，节奏和幅度跟着系统音量表的起伏走（越响越开，没声音不动）。`amplitude` 不填用上限的一半，超过 `[music] max_sway_px`（默认 24，4–60）按上限（`clamped`）。马上返回；已经在晃时换成新的晃法（`switched`）。贴着屏幕边时晃的原点往里挪一点。拒绝：没打开陪听歌（`music_off`，denied）、没在放歌（`no_music`）、暂停 / 免打扰 / 睡着（`not_now`，denied）、窗口最小化或被关掉（`window_not_shown`）、最大化（`maximized`）、弹出来挡着（`popped_out`）。自己停下：换歌、歌停了、暂停超过 `stop_after_pause_seconds`、用户按住标题栏或边框、窗口被挪或改大小、暂停、免打扰、睡着、关了陪听歌、用户在设置页叫停、退出。停了用半秒滑回开始晃之前的位置（用户接手的不回去） |
+| `sway_to_music` | L3 | `style`（`sway` 左右轻轻摇 / `figure8` 横着画八字 / `swing` 像荡秋千 / `ellipse` 慢慢画椭圆 / `shuffle` 爵士摇摆 / `drift` 慢慢转着圈飘；1.21.0 去掉了 `nod`、`bounce`）、`amplitude`（像素，2–200，可以不填） | 跟着在放的歌晃窗口，节奏和幅度跟着系统音量表的起伏走（越响越开，没声音不动）。`amplitude` 不填用上限的一半，超过 `[music] max_sway_px`（默认 24，4–60）按上限（`clamped`）。马上返回；已经在晃时换成新的晃法（`switched`）。贴着屏幕边时晃的原点往里挪一点。拒绝：没打开陪听歌（`music_off`，denied）、没在放歌（`no_music`）、暂停 / 免打扰 / 睡着（`not_now`，denied）、窗口最小化或被关掉（`window_not_shown`）、最大化（`maximized`）、弹出来挡着（`popped_out`）、和另一个角色贴在一起而她正在晃（`swaying_together`，1.29.0：这时她的窗口已经跟着一起晃）。两个角色时拍子两人共用一个。自己停下：换歌、歌停了、暂停超过 `stop_after_pause_seconds`、用户按住标题栏或边框、窗口被挪或改大小、暂停、免打扰、睡着、关了陪听歌、用户在设置页叫停、退出。停了用半秒滑回开始晃之前的位置（用户接手的不回去） |
 | `stop_swaying` | L3 | 无 | 不晃了，窗口回到开始晃之前的位置。返回 `was_swaying`、`seconds` |
 | `look_up_song` | L3 | `want`（`lyrics` 歌词 / `comments` 热评 / `both`，默认 `both`） | 1.23.0。查网易云上正在放的这一首（公开的网页接口，不登录）：歌名、歌手都对得上才算找到。返回 `notice`、`title`、`artists`、`netease_id`、`lyrics`（去掉时间标签和作词作曲，有中文翻译时放在每句后面的括号里，最多约 1500 字，`lyrics_cut`）、`instrumental`、`comments`（热评，最多 6 条，`text` 最多 160 字、`likes`；不含评论人的名字）、`total_comments`。异步，结果在下一次事件里。拒绝：没打开陪听歌（`music_off`）、没打开「查歌词和热评」（`look_up_off`，denied）、没在放歌（`no_music`）、今天的次数用完（`look_up_budget`，denied，`[music] max_lookups_per_day` 默认 30）；没找到、网站出错、连不上（`look_up_failed`）。网站回 429、403、5xx 后一分钟里不再去问；同一首查过的在内存里记着 |
 | `control_music` | L3 | `command`（`next` 下一首 / `previous` 上一首 / `pause` 暂停 / `resume` 接着放） | 1.24.0。只在回用户发来的话的那一轮能用；按网易云自己的全局快捷键（`[music] netease_next_key` / `netease_previous_key` / `netease_play_pause_key`，默认 Ctrl+Alt+Right / Left / P）。按之前查：这个组合键确实有程序登记着（自己试登记，登记得上就撤掉、不按）、用户没按着 Ctrl / Alt / Shift / Win。返回 `command`（中文）、`key`、`pressed`、`confirmed`（true 看到切了 / 停了 / 放了；false 按了没看到；null 看不出来）、`note`。下一首、上一首等歌名变（最多 5 秒）；暂停、接着放在录着播放器声音时等声音变，本来就是那个状态就不按。异步，结果在下一次事件里。拒绝：没打开陪听歌（`music_off`）、没打开「替你切歌、暂停」（`control_off`，denied）、这一轮不是在回用户的话（`not_asked`，denied）、这次已经按够了（`control_budget`，denied，`max_controls_per_message` 默认 3）、没在放歌（`no_music`）、在放的不是网易云（`not_netease`）、网易云没开（`player_gone`）、键没人登记 / 用户正按着键 / 设置里的键写错 / 按键没送出去（`unsafe_key`） |
@@ -485,13 +491,14 @@ Claude 后端另外有几点不同（`llm/anthropic_provider.py`，使用 Anthro
 
 | 等级 | 程序里的能力 |
 | --- | --- |
-| L0 文字通信 | type_text · append_text |
+| L0 文字通信 | type_text · append_text · talk_to（1.27.0） |
 | L1 自主经验 | wait · remember · recall · finish_task · schedule_wake |
 | L2 文字表达 | set_font_size · set_text_color · clear_text |
-| L3 窗口身体 | resize_window · move_window · set_opacity · minimize · restore · show_window · hide_window · wiggle · pop_out · pop_back · pin_window · sway_to_music · stop_swaying · look_up_song · note_song · control_music |
+| L3 窗口身体 | resize_window · move_window · set_opacity · minimize · restore · show_window · hide_window · wiggle · pop_out · pop_back · pin_window · sway_to_music · stop_swaying · look_up_song · note_song · control_music · bump_window · squeeze_window · stick_to_window · unstick_window（1.28.0） |
 | L4 环境感知 | observe_body · get_time · get_idle_state |
 | L5 互动（v1.1 追加，项目书里没有） | offer_choices · draw_picture · withdraw_choices |
 | L6 学习（P12 上网 + P13 自主学习） | web_search · web_read · add_learning_goal · start_learning · drop_learning_goal |
 | L7 电脑（P17） | list_files · read_file · set_alarm · cancel_alarm · open_url · lock_screen |
+| L8 拉拽对方（P26，默认不开放） | drag_other_window |
 
 1.9.2 按用户的要求重排：她在设定上是真人，本人就会记事，所以自主经验和等待放到 L1，其余往后顺移；上网和自主学习合成 L6「学习」。用户已经开放的能力按名称保存，重排不改变它们。1.12.0 起 `L7` 是「电脑」（以前配置里写 `L7` 的按 `L6` 处理）。

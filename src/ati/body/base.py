@@ -190,6 +190,10 @@ class WindowController(ABC):
     def state(self) -> WindowState:
         """读取窗口当前的真实状态。"""
 
+    def user_is_moving(self) -> bool:
+        """用户正按着窗口拖（或者调大小）、还没停下（P26：这时另一个角色碰不了它）。默认没有。"""
+        return False
+
 
 #: 互动的种类
 CHOICES = "choices"

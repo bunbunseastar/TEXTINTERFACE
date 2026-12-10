@@ -21,7 +21,7 @@ from ati.core.lore import Lore, render_recalled
 log = logging.getLogger("ati.memory")
 
 LORE_TITLE = "你想起来的事（资料库，正式设定）"
-_TEXT_ACTIONS = ("type_text", "append_text")
+_TEXT_ACTIONS = ("type_text", "append_text", "talk_to")
 #: 记住最近几个话题的相似度
 FOUND_CACHE = 8
 #: 没有设置时最多等话题的向量多少秒

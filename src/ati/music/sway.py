@@ -138,6 +138,40 @@ def make_jolts(strength: float, seconds: float = SHAKE_SECONDS, rng: random.Rand
     return jolts
 
 
+class BeatSource:
+    """拍子从哪来（P27）：一个 BeatTracker，谁在晃谁「加入」，读数只读一份、拍子只算一份。
+    两个角色一起听歌时共用同一个，所以踩的是同一个拍子；只有一个角色时就是她自己的。"""
+
+    def __init__(self, levels: Callable[[], list[tuple[float, float]]], set_metering: Callable[[bool], None]) -> None:
+        """levels：拿走攒下的音量读数；set_metering：开关音量表（有人在晃时开着）。"""
+        self._levels = levels
+        self._set_metering = set_metering
+        self._tracker = BeatTracker()
+        self._users: set[int] = set()
+
+    @property
+    def in_use(self) -> bool:
+        return bool(self._users)
+
+    def join(self, who: object) -> None:
+        """开始跟着晃。第一个人加入时从头估拍子；已经有人在晃时接着用现在的拍子。"""
+        if not self._users:
+            self._tracker.reset()
+            self._set_metering(True)
+        self._users.add(id(who))
+
+    def leave(self, who: object) -> None:
+        self._users.discard(id(who))
+        if not self._users:
+            self._set_metering(False)
+
+    def state(self):  # noqa: ANN201 - beat.BeatState
+        """读走新的读数，返回现在的拍子（谁先读都一样：读数只喂一次）。"""
+        for t, level in self._levels():
+            self._tracker.feed(t, level)
+        return self._tracker.state()
+
+
 class SwayStage(QObject):
     """正在晃的那一段：从哪开始、怎么晃、什么时候停。也管「抖一阵」（shake，附加包用）。"""
 
@@ -148,23 +182,23 @@ class SwayStage(QObject):
         self,
         body: Body,
         *,
-        levels: Callable[[], list[tuple[float, float]]],
-        set_metering: Callable[[bool], None],
+        levels: Callable[[], list[tuple[float, float]]] = lambda: [],
+        set_metering: Callable[[bool], None] = lambda _on: None,
+        beat: BeatSource | None = None,
         guard: Callable[[], str | None] = lambda: None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         frame_ms: int = FRAME_MS,
         parent: QObject | None = None,
     ) -> None:
-        """levels：拿走攒下的音量表读数；set_metering：开关音量表；guard：现在不该晃的原因（暂停、免打扰、睡着）。"""
+        """levels：拿走攒下的音量表读数；set_metering：开关音量表；guard：现在不该晃的原因（暂停、免打扰、睡着）。
+        beat：和别人共用的拍子（P27 两个角色一起听歌）；不给就用 levels、set_metering 自己算一份。"""
         super().__init__(parent)
         self.body = body
-        self._levels = levels
-        self._set_metering = set_metering
+        self.beat = beat if beat is not None else BeatSource(levels, set_metering)
         self._guard = guard
         self._clock = clock
         self._wall = wall
-        self._tracker = BeatTracker()
         self.style = ""
         self.amplitude = 0
         #: 跟着哪一首晃的（service 用它判断换没换歌）
@@ -225,11 +259,10 @@ class SwayStage(QObject):
             self._home = (x, y)
             self._size = (state.width, state.height)
             self._last = self._position()
-            self._tracker.reset()
-            self._phase = self._tracker.state().phase
+            self.beat.join(self)
+            self._phase = self.beat.state().phase
             self._energy = 0.0
             self._started_at = self._last_tick = self._clock()
-            self._set_metering(True)
             self.since = self._wall()
         self.style = style
         self.amplitude = int(amplitude)
@@ -243,7 +276,7 @@ class SwayStage(QObject):
             return False
         self._home = None
         home = self._origin
-        self._set_metering(False)
+        self.beat.leave(self)
         self._end_shake()
         controller = self.body.window_controller
         state = controller.state()
@@ -331,9 +364,7 @@ class SwayStage(QObject):
             return
         dx = dy = 0.0
         if home is not None:
-            for t, level in self._levels():
-                self._tracker.feed(t, level)
-            beat = self._tracker.state()
+            beat = self.beat.state()
             # 画面上的相位按速度往前走，再慢慢靠到跟踪出来的相位上（纠正拍子时不会一下跳过去）
             self._phase += dt * beat.bpm / 60.0
             error = max(-0.5, min(0.5, beat.phase - self._phase))

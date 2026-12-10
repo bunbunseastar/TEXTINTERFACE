@@ -19,6 +19,11 @@
 
 附加包能用的东西都在 AddonHost 上（接口第 ADDON_API 版）。要让她知道的新事件，
 附加包自己用 ati.core.events.register_observed 登记。
+
+两个角色（1.29.0，P27）：附加包只在主角色身上装一次。想也作用在第二个角色身上，用 host.on_companion(handler)：
+第二个角色来了时 handler(她的 AddonHost)，走了（或程序退出）时 handler(None)。她的 AddonHost 和主角色的一样用，
+只是 publish、notify、情绪、睡觉、记忆库、窗口、add_context_section 这些都是她的；托盘、「设置」页、提示词
+仍然只在主角色那边登记。
 """
 from __future__ import annotations
 
@@ -295,6 +300,13 @@ class AddonHost:
         """程序退出时。"""
         self._manager.shutdown_handlers.append(handler)
 
+    def on_companion(self, handler: Callable[[AddonHost | None], None]) -> None:
+        """第二个角色来了：handler(她的 AddonHost)；走了：handler(None)（1.29.0）。已经在的，登记时马上告诉一次。"""
+        self._manager.companion_handlers.append((self.info, handler))
+        partner = self._manager.companion
+        if partner is not None:
+            self._manager._tell_companion(self.info, handler, partner)
+
 
 class AddonManager:
     """找附加包、装上、把它们登记的东西交给主程序的各处。没有附加包时就是一堆空列表。"""
@@ -312,6 +324,10 @@ class AddonManager:
         self.prompts: list[PromptEntry] = []
         self.reload_handlers: list[Callable[[Any], None]] = []
         self.shutdown_handlers: list[Callable[[], None]] = []
+        #: 想知道第二个角色来去的（1.29.0）
+        self.companion_handlers: list[tuple[AddonInfo, Callable[[AddonHost | None], None]]] = []
+        #: 现在的第二个角色（她那一份程序）
+        self.companion: Any = None
         infos, self.problems = find(dirs)
         for info in infos:
             try:
@@ -335,6 +351,7 @@ class AddonManager:
         lists = (
             self.context_providers, self.message_filters, self.request_handlers, self.turn_handlers,
             self.tray_items, self.settings_pages, self.prompts, self.reload_handlers, self.shutdown_handlers,
+            self.companion_handlers,
         )
         sizes = [len(items) for items in lists]
         try:
@@ -400,6 +417,27 @@ class AddonManager:
 
     def shutdown(self) -> None:
         self._call(self.shutdown_handlers)
+
+    # ---- 第二个角色来去（1.29.0）----
+
+    def companion_joined(self, companion: Any) -> None:
+        """第二个角色来了（她那一份程序已经启动）。"""
+        self.companion = companion
+        for info, handler in list(self.companion_handlers):
+            self._tell_companion(info, handler, companion)
+
+    def companion_left(self) -> None:
+        """第二个角色要走了（她那一份程序还没停）。"""
+        if self.companion is None:
+            return
+        self.companion = None
+        self._call([handler for _info, handler in self.companion_handlers], None)
+
+    def _tell_companion(self, info: AddonInfo, handler: Callable[[AddonHost | None], None], companion: Any) -> None:
+        try:
+            handler(AddonHost(companion, companion.addons, info))
+        except Exception:  # noqa: BLE001
+            log.exception("附加包「%s」接第二个角色时出错了", info.title)
 
     @staticmethod
     def _call(handlers: list[Callable[..., None]], *args: Any) -> None:

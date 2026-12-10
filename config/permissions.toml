@@ -9,6 +9,7 @@
 [actions]
 type_text = true        # 逐字输出文字
 append_text = true      # 立即追加文字
+talk_to = true          # 对同住的另一个角色说话（只有叫了第二个角色出来时才有；话打在她自己的窗口里）
 clear_text = true       # 清空显示区域
 resize_window = true    # 调整窗口大小
 move_window = true      # 移动窗口
@@ -37,6 +38,11 @@ drop_learning_goal = true  # 不学某件事了
 pop_out = true          # 弹到最前面挡住屏幕（放大到屏幕中间或铺满）；她说几秒就几秒，不说就一直挡着，等她自己回去
 pop_back = true         # 从弹出来的样子回到原来的位置和大小
 wiggle = true           # 窗口抖一下、跳一下
+bump_window = true      # 撞另一个角色的窗口（只有叫了第二个角色出来时才有；对方被推开，不出屏幕）
+squeeze_window = true   # 挤另一个角色的窗口（推到屏幕边上再挤，就把对方挤小，不小于最小尺寸）
+stick_to_window = true  # 把窗口贴到另一个角色的窗口上（贴着时一个动另一个跟着动；你拖开其中一个就分开）
+unstick_window = true   # 和另一个角色的窗口分开
+drag_other_window = true  # 拉拽另一个角色的窗口（还要在「能力」页单独勾上「拉拽对方」，默认不开）
 shout = true            # 突然用很大的字喊一句
 pin_window = true       # 自己把窗口置顶或取消置顶（你在右键菜单或托盘里改的，她要隔一段时间才能改回去）
 sway_to_music = true    # 跟着你放的歌晃窗口（还要在「设置」→「陪听歌」里打开；你一拖窗口就停）

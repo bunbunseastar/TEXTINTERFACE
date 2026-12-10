@@ -83,7 +83,7 @@ RETURN_SECONDS = 30 * 60.0
 ALIVE_STATE = "emotion_alive"
 
 KINDS = {"event": "发生的事", "time": "随时间", "feeling": "她自己说的", "user": "用户调的"}
-_TEXT_ACTIONS = ("type_text", "append_text")
+_TEXT_ACTIONS = ("type_text", "append_text", "talk_to")
 _FAILED = ("denied", "invalid", "error")
 #: 没能回应、但不怪她也不该影响心情的原因（用户暂停、停止、让给用户的消息）
 _NEUTRAL_FAILURES = ("用户暂停了程序", "用户停止了这次活动", "用户发来了消息", "自主活动受到限制")
