@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    联网只走加密连接（https）。密钥和你说的话不会不加密地发出去。
+    调试用的安装包另有一份（src/debug），多放开了「连开发电脑上的假服务」这一条，见那边的说明。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

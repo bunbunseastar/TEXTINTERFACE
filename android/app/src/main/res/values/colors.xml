@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 主界面 -->
+    <color name="ati_bg">#FF0E0E10</color>
+    <color name="ati_text">#FFE6E6E6</color>
+    <color name="ati_dim">#FF8A8A8E</color>
+    <color name="ati_line">#FF3A3A40</color>
+    <color name="ati_ok">#FFB8E6BD</color>
+    <color name="ati_warn">#FFFFB454</color>
+    <color name="ati_error">#FFFF7B72</color>
+
+    <!-- 她的窗口：和电脑版默认的配色一样 -->
+    <color name="term_bg">#FF101411</color>
+    <color name="term_border">#FF2C362F</color>
+    <color name="term_text">#FFB8E6BD</color>        <!-- 她的字 -->
+    <color name="term_user">#FF7F9488</color>        <!-- 你输入的字 -->
+    <color name="term_notice">#FF5D6B63</color>      <!-- 程序提示 -->
+    <color name="term_choice">#FF8FD0FF</color>      <!-- 她给的、还能点的选项 -->
+    <color name="term_choice_bg">#FF22384A</color>   <!-- 用户点了的那一项的底色 -->
+    <color name="term_title_bg">#FF1B211D</color>
+    <color name="term_title_text">#FFD5DFD8</color>
+</resources>

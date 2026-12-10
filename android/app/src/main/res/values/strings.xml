@@ -1,0 +1,615 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面图标下面的名字 -->
+    <string name="app_label">ATI</string>
+
+    <string name="title">Augustine — Text Interface</string>
+    <string name="subtitle">手机版</string>
+    <string name="version_line">版本 %1$s（%2$d）</string>
+    <string name="system_line">安卓 %1$s · %2$s %3$s</string>
+
+    <!-- 主界面：她的窗口 -->
+    <string name="section_window">她的窗口</string>
+    <string name="overlay_needed">她的窗口要浮在别的应用上面，需要你在系统设置里允许「显示在其他应用上层」（有的手机叫「悬浮窗」）。允许以后回到这里，窗口就会出现。</string>
+    <string name="overlay_grant">去允许</string>
+    <string name="overlay_open_failed">打不开系统的悬浮窗设置页。请自己到「设置 → 应用 → ATI → 悬浮窗」里允许。</string>
+    <string name="state_not_running">她现在不在（程序已经退出）。</string>
+    <string name="action_start">让窗口出现</string>
+    <string name="window_note">按住窗口顶上那一条可以拖着走；点窗口里的字或最下面一行可以打字；右上角的「—」是收起。你收起以后，它不会自己再出来（除非你打开了下面这一项）。</string>
+
+    <!-- 状态（主界面和通知里共用） -->
+    <string name="status_window_open">窗口开着。</string>
+    <string name="status_window_hidden">窗口收起来了。</string>
+    <string name="status_window_hidden_by_her">窗口被她自己收起来了。</string>
+    <string name="status_paused">已暂停（窗口开着）。</string>
+    <string name="status_paused_hidden">已暂停（窗口收起来了）。</string>
+    <string name="status_asleep">她睡着了。</string>
+
+    <!-- 操作（主界面和通知里共用） -->
+    <string name="action_pause">暂停</string>
+    <string name="action_resume">继续</string>
+    <string name="action_hide">收起窗口</string>
+    <string name="action_show">打开窗口</string>
+    <string name="action_exit">退出</string>
+
+    <!-- 主界面：自主活动 -->
+    <string name="section_autonomy">自主活动</string>
+    <string name="autonomy_summary_on">开着：你不理她的时候，她隔一阵会自己醒来，想说话就说，不想说就接着安静。每醒一次调用一次模型。</string>
+    <string name="autonomy_summary_off">关着：只有你发消息，她才会动。</string>
+    <string name="autonomy_summary_dnd">免打扰开着：这期间她不会自己醒来。</string>
+    <string name="autonomy_open">自主活动、免打扰</string>
+
+    <!-- 「自主活动」页 -->
+    <string name="autonomy_title">自主活动</string>
+    <string name="autonomy_intro">你不理她的时候，程序会隔一阵叫醒她一次：把「现在几点、上次聊到哪儿、窗口什么样」交给模型，由她自己决定说一句、动一动窗口，还是什么都不做。说什么、做不做，都是模型当时决定的，程序里没有准备好的台词。\n\n每叫醒一次就调用一次模型——用的是你自己的密钥，会花钱。所以下面有间隔和每天的次数上限。\n\n手机屏幕关着或者锁着的时候不会叫醒她（没有人看得见）：到点了就等你解锁以后再叫。</string>
+
+    <string name="autonomy_section_now">现在</string>
+    <string name="autonomy_absent">她现在不在（程序已经退出）。这一页的设置照样能改，会存下来，下次打开时生效。</string>
+    <string name="autonomy_now_next">下一次自己醒来：大约 %1$s（%2$s后）。</string>
+    <string name="autonomy_now_busy">她正醒着；这一轮结束以后再排下一次。</string>
+    <string name="autonomy_now_waiting">已经到点了，在等你解锁手机。</string>
+    <string name="autonomy_now_blocked">现在不会自己醒来：%1$s</string>
+    <string name="autonomy_used">今天她自己醒来调用了模型 %1$d 次（上限 %2$d 次）。回你的消息不算在里面。</string>
+    <string name="autonomy_used_unlimited">今天她自己醒来调用了模型 %1$d 次（没有设上限）。回你的消息不算在里面。</string>
+    <string name="autonomy_wake_now">现在叫醒她一次</string>
+    <string name="autonomy_wake_now_note">点一下就调用一次模型（算在今天的次数里）。她醒来以后做什么，还是她自己定——也可能什么都不做。</string>
+    <string name="autonomy_wake_now_blocked">现在叫不醒她：%1$s</string>
+
+    <string name="autonomy_blocked_paused">已经暂停了。点「继续」以后才会。</string>
+    <string name="autonomy_blocked_disabled">自主活动关着。</string>
+    <string name="autonomy_blocked_dnd">免打扰开着。</string>
+    <string name="autonomy_blocked_budget">今天的次数用完了，明天恢复。</string>
+    <string name="autonomy_blocked_asleep">她睡着了。醒了以后才会。</string>
+    <string name="autonomy_blocked_hidden">你把她的窗口收起来了。重新打开窗口以后才会。</string>
+
+    <string name="autonomy_section_journal">最近几次</string>
+    <string name="autonomy_journal_note">每次「该自己醒来了」都在这里记一笔，所以她没出声的时候能看出是哪一种：叫醒了、她自己决定不做；还是根本没叫醒（屏幕关着、免打扰、暂停……）。很久没有新的一笔，说明那段时间程序没有在跑——多半是被系统冻住或者关掉了，见最下面「别让系统把她关掉」。\n\n你发消息、她回了以后，下一次自己醒来的时间会从那时重新算（多久由她回你的时候自己定，最长不超过你设的最长间隔）；这里也记一笔，连着聊只留最后一笔。\n\n这里只有时间、原因和她用了哪几种动作，不记她说了什么。</string>
+    <string name="autonomy_journal_empty">还没有记录。</string>
+    <string name="autonomy_journal_woke">叫醒了她：%1$s</string>
+    <string name="autonomy_journal_blocked">到点了，但没有叫醒：%1$s</string>
+    <string name="autonomy_journal_screen">到点了，但手机屏幕关着（或者锁着）：等你解锁以后再叫</string>
+    <string name="autonomy_journal_pending">还没有结果（她正在想；如果一直是这样，就是这一轮中途程序被关掉了）</string>
+    <string name="autonomy_journal_more">看全部 %1$d 笔</string>
+    <string name="autonomy_journal_less">只看最近几笔</string>
+    <string name="autonomy_section_switch">开关</string>
+    <string name="autonomy_on">自主活动：开着。</string>
+    <string name="autonomy_off">自主活动：关着。只有你发消息她才会动。</string>
+    <string name="autonomy_turn_on">打开自主活动</string>
+    <string name="autonomy_turn_off">关掉自主活动</string>
+    <string name="autonomy_start_on">每次打开程序时叫醒她一次：是。</string>
+    <string name="autonomy_start_off">每次打开程序时叫醒她一次：否。</string>
+    <string name="autonomy_start_turn_on">改成「是」</string>
+    <string name="autonomy_start_turn_off">改成「否」</string>
+
+    <string name="autonomy_section_dnd">免打扰</string>
+    <string name="autonomy_dnd_off">免打扰：没有开。</string>
+    <string name="autonomy_dnd_until">免打扰：开着，到 %1$s。</string>
+    <string name="autonomy_dnd_forever">免打扰：开着，直到你关掉。</string>
+    <string name="autonomy_dnd_1h">开 1 小时</string>
+    <string name="autonomy_dnd_8h">开 8 小时</string>
+    <string name="autonomy_dnd_manual">一直开着，直到我关掉</string>
+    <string name="autonomy_dnd_clear">关掉免打扰</string>
+    <string name="autonomy_dnd_note">免打扰的时候她不会自己醒来；你给她发消息，她照样回。</string>
+
+    <string name="autonomy_section_pace">多久醒一次</string>
+    <string name="autonomy_pace_note">她每次可以自己说「多久以后再醒」，程序会把它限制在下面的「最短」和「最长」之间；她没说的时候按「平时」。单位是分钟。</string>
+    <string name="autonomy_min">最短隔几分钟</string>
+    <string name="autonomy_usual">平时隔几分钟</string>
+    <string name="autonomy_max">最长隔几分钟</string>
+    <string name="autonomy_budget_note">每天她自己醒来最多调用模型几次。用完以后，到第二天之前她只在你发消息时才动。填 0 是不限。</string>
+    <string name="autonomy_budget">每天最多几次</string>
+    <string name="autonomy_save">保存</string>
+    <string name="autonomy_saved">存好了</string>
+    <string name="autonomy_problem_blank">四个格子都要填数字。</string>
+    <string name="autonomy_problem_range">间隔最短 1 分钟，最长 %1$d 分钟（一天）。</string>
+    <string name="autonomy_problem_order">要满足：最短 ≤ 平时 ≤ 最长。</string>
+    <string name="autonomy_problem_budget">每天的次数要在 0 到 %1$d 之间。</string>
+
+    <string name="autonomy_section_battery">别让系统把她关掉</string>
+    <string name="autonomy_battery_note">很多手机为了省电，会把后台的应用悄悄关掉。她被关掉以后窗口会消失，也不会再自己醒来，要你重新点开才回来。想让她一直在，需要在系统设置里给这个应用放行。这一步只能你自己在系统设置里做，程序不会、也不能替你改。</string>
+    <string name="autonomy_battery_free">电池优化：系统现在没有限制这个应用在后台运行。</string>
+    <string name="autonomy_battery_limited">电池优化：系统现在可能会限制这个应用在后台运行。</string>
+    <string name="autonomy_battery_open">打开系统的电池优化设置</string>
+    <string name="autonomy_app_open">打开这个应用的系统设置页</string>
+    <string name="autonomy_battery_steps">各家手机的叫法不一样。在 OPPO（ColorOS）上，一般是这三处（下面的菜单名字是照常见的叫法写的，没有在你的手机上核对过，找不到一模一样的就找意思相近的）：\n1. 这个应用的系统设置页 → 耗电管理（或「电池」）→ 允许后台运行 / 允许完全后台行为。\n2. 同一页里的「自启动」→ 允许。\n3. 最近任务（多任务）界面里，把 ATI 的卡片锁住（长按卡片或点右上角的菜单 → 锁定）。\n\n做完以后，上面那一行「电池优化」不一定会变（它只反映其中一项）。以实际为准：放一晚上，第二天窗口还在，就是成了。</string>
+    <string name="autonomy_open_failed">打不开系统设置页。请自己到「设置 → 应用 → ATI」里找。</string>
+
+    <!-- 主界面：动作测试 -->
+    <string name="section_actions">动作测试</string>
+    <string name="actions_note">她能对自己的窗口做哪些事：打字、改字号和颜色、清屏、移动、变大变小、变淡、抖一下、喊一句、收起。接上真实模型以后，做哪些由她自己决定；测试页可以让你手动点一遍看窗口是不是照着做，也可以关掉不想让她用的动作。</string>
+    <string name="actions_open">打开动作测试页</string>
+
+    <!-- 动作测试页 -->
+    <string name="test_title">动作测试</string>
+    <string name="test_back">返回</string>
+    <string name="test_intro">这一页是测试用的：你在这里点的每一下，都是程序替她发一条动作指令，不是她自己想做的；测试用的话前面都带着「[测试]」。指令走的路和模型发出来的一模一样——先检查格式、认不认识、许不许、数值对不对、是不是太频繁，然后窗口才照着做。</string>
+    <string name="test_absent">她现在不在。回到上一页，点「让窗口出现」，再回来。</string>
+    <string name="test_paused">现在是暂停状态，动作都不会做。到上一页或者通知栏里点「继续」。</string>
+    <string name="test_idle_empty">还没有做过动作。点下面的按钮试试。</string>
+    <string name="test_busy">正在做：%1$s</string>
+    <string name="test_busy_more">正在做：%1$s（后面还排着 %2$d 条）</string>
+    <string name="test_last">上一条：%1$s　%2$s</string>
+    <string name="test_format_error">这段指令没有执行：%1$s</string>
+    <string name="test_section_presets">现成的动作</string>
+    <string name="test_presets_note">点一下就执行。执行的是哪一段指令，会显示在下面「自己写指令」的框里。</string>
+    <string name="test_section_json">自己写指令</string>
+    <string name="test_json_note">格式是 JSON：一个动作写成 {\"action\": \"名字\", \"params\": {…}}，几个动作连着做就用 [ ] 括起来。位置和大小的单位是 dp，字号是 sp。</string>
+    <string name="test_run">执行</string>
+    <string name="test_cancel_all">全部取消</string>
+    <string name="test_cancelled">取消了 %1$d 条</string>
+    <string name="test_nothing_to_cancel">现在没有正在做的动作</string>
+    <string name="test_section_results">结果（最新的在上面）</string>
+    <string name="test_results_empty">还没有结果。</string>
+    <string name="test_clear_results">清空结果</string>
+    <string name="test_result_line">第 %1$d 批 · 第 %2$d 条　%3$s　%4$s</string>
+    <string name="test_result_code">%1$s（%2$s，%3$d 毫秒）</string>
+    <string name="test_status_ok">成功</string>
+    <string name="test_status_invalid">不合法，没有做</string>
+    <string name="test_status_denied">被拒绝，没有做</string>
+    <string name="test_status_cancelled">被取消</string>
+    <string name="test_status_error">出错</string>
+    <string name="test_section_permissions">她可以用哪些动作</string>
+    <string name="test_permissions_note">关掉的动作她用不了（测试页发的指令也用不了），也不会出现在给模型的动作说明里。马上生效，下次打开还是这样。</string>
+    <string name="test_allowed">允许</string>
+    <string name="test_not_allowed">不允许</string>
+    <string name="test_section_limits">各种上限</string>
+    <string name="test_limits_note">超出上限的指令，有的会被改成允许范围里最近的值（结果里会写明），有的直接不做。这些数现在是程序定的，还不能在这里改。</string>
+
+    <!-- 主界面：通知 -->
+    <string name="section_notification">通知</string>
+    <string name="notification_needed">她在的时候，通知栏里会挂一条常驻通知，上面有「暂停」「收起窗口」「退出」。现在通知没有被允许，所以看不到那一条；上面这几个按钮照样能用。</string>
+    <string name="notification_grant">允许通知</string>
+
+    <!-- 常驻通知 -->
+    <string name="channel_name">她在的时候</string>
+    <string name="channel_description">她在的时候常驻的一条通知，用来暂停、收起窗口和退出。不响、不震。</string>
+
+    <!-- 悬浮窗 -->
+    <string name="window_title">Augustine</string>
+    <string name="window_title_paused">%1$s  ‖ 已暂停</string>
+    <string name="window_title_asleep">%1$s  · 睡着了</string>
+    <string name="window_hide_glyph">—</string>
+    <string name="window_hide">收起窗口</string>
+    <string name="window_input_hint">输入文字…</string>
+    <string name="window_send_glyph">↵</string>
+    <string name="window_send">发送</string>
+
+    <!-- 程序提示（显示在她的窗口里，不是她说的话） -->
+    <string name="notice_mock_backend">%1$s 测试后端：没有接入真实模型。你发的话会被原样回显，用来检验线路通不通。回显不是她说的话。要接真实模型：打开 ATI 主界面，点「设置模型」。</string>
+    <string name="notice_backend_fallback">[提示] 你选的模型是「%1$s」，但是现在用不了：%2$s。</string>
+    <string name="notice_backend_changed">[提示] 模型换成了：%1$s。</string>
+    <string name="notice_persona_fallback">[提示] 你自己的人设现在用不了（%1$s），暂时用的是示例人设。</string>
+    <string name="notice_persona_changed">[提示] 人设换成了：%1$s。之前的对话不带过来。</string>
+
+    <!-- 设置页共用 -->
+    <string name="page_back">返回</string>
+    <string name="size_bytes">%1$d 字节</string>
+    <string name="size_kb">%1$.1f KB</string>
+
+    <!-- 主界面：模型、人设 -->
+    <string name="section_model">模型</string>
+    <string name="model_open">设置模型</string>
+    <string name="section_persona">人设</string>
+    <string name="persona_open">设置人设</string>
+
+    <!-- 模型页 -->
+    <string name="model_title">模型</string>
+    <string name="model_intro">她说什么、做什么，是模型决定的。这里选用哪一家的模型，并填上你在那一家申请的密钥。\n\n选了真实模型以后，每次你发消息、或者她自己醒来（见「自主活动」页），程序会把这些内容通过加密连接发给你选的那一家：你发的话、人设的内容、这次打开以来的对话、窗口的位置和大小。除此之外不发别的，也不发给别处。\n\n密钥只存在这台手机里（用系统密钥库加密），不显示、不进日志、不随备份导出。\n\n用模型要花你在那一家的钱。你发消息的时候会调用模型；自主活动开着的话，她自己醒来也会调用（多久一次、每天最多几次，在「自主活动」页里设）。每分钟最多调用 20 次。</string>
+    <string name="model_current">现在用的：%1$s</string>
+    <string name="model_current_no_key">但是这一家的密钥还没有填（或者读不出来），所以实际用的是测试后端。</string>
+    <string name="model_section_service">选一家</string>
+    <string name="model_mock_label">测试后端</string>
+    <string name="model_mock_note">不联网、不用密钥、不花钱，也不是真的模型：它只会把你发的话原样回显（前面带着「[测试]」），用来检验线路通不通。</string>
+    <string name="model_use_mock">用测试后端</string>
+    <string name="model_url_label">接口地址</string>
+    <string name="model_url_note">这一家的「OpenAI 兼容」接口地址，写到 /chat/completions 的上一级为止。必须以 https:// 开头。</string>
+    <string name="model_url_hint">https://…/v1</string>
+    <string name="model_name_label">模型名称</string>
+    <string name="model_name_note">照这一家文档里写的名字填。不知道有哪些：填好密钥，点「试一下能不能连上」，会列出来。</string>
+    <string name="model_name_hint">模型名称</string>
+    <string name="model_key_label">密钥</string>
+    <string name="model_key_saved">已经存了密钥（不显示）。要换一个就在下面填新的。</string>
+    <string name="model_key_broken">存着的密钥读不出来了（可能是系统清过数据），请重新填。</string>
+    <string name="model_key_missing_site">还没有填。密钥在 %1$s 申请。</string>
+    <string name="model_key_missing">还没有填。</string>
+    <string name="model_key_hint">把密钥粘贴到这里</string>
+    <string name="model_key_hint_replace">要换密钥就填新的，不换就空着</string>
+    <string name="model_save">保存并使用</string>
+    <string name="model_test">试一下能不能连上</string>
+    <string name="model_clear_key">清除这一家的密钥</string>
+    <string name="model_key_cleared">密钥已清除</string>
+    <string name="model_not_saved">没有保存：%1$s</string>
+    <string name="model_key_not_stored">密钥没存上（系统的密钥库出错了）。别的设置也没有改。</string>
+    <string name="model_saved">已保存，现在用的是 %1$s</string>
+    <string name="model_testing">正在连…（只是向服务端要一份模型列表，不花钱）</string>
+    <string name="model_test_ok">连上了，密钥可用。这一家现在列出了 %1$d 个模型（里面可能有不适合聊天的，例如画图的）。点一个就填进「模型名称」：</string>
+    <string name="model_test_failed">没连上：%1$s</string>
+
+    <!-- 人设页 -->
+    <string name="persona_title">人设</string>
+    <string name="persona_intro">人设就是「她是谁」：几份文字文件，和电脑版用的是同一种写法，电脑上写好的可以直接拿过来。\n\n导入用的是系统自带的「选文件」界面：你亲手挑了哪几个文件，程序才读得到哪几个。也可以不导入，直接在这一页下面点开某一份，打字或者把复制来的文字粘贴进去。\n\n人设文件存在这个应用自己的私有目录里；除了你自己在这里改，程序不会动它。别的应用读不到，日志里也不记内容。\n\n用真实模型的时候，人设的内容会随每次请求发给你选的那家模型服务（不然她不知道自己是谁）。</string>
+    <string name="persona_example">示例人设</string>
+    <string name="persona_mine">我自己的人设</string>
+    <string name="persona_current">现在用的：%1$s</string>
+    <string name="persona_current_named">现在用的：%1$s（%2$s）</string>
+    <string name="persona_fallback">你自己的人设现在用不了（%1$s），所以暂时用的是示例人设。</string>
+    <string name="persona_section_mine">我自己的人设</string>
+    <string name="persona_mine_empty">还没有。可以导入文件，也可以点下面的按钮直接写。</string>
+    <string name="persona_write_note">或者直接写：点开一份，打字，或者把别处复制来的整段文字粘贴进去。</string>
+    <string name="persona_write_new">写「%1$s」</string>
+    <string name="persona_write_edit">改「%1$s」</string>
+    <string name="persona_edit_title">%1$s</string>
+    <string name="persona_edit_note">在下面的框里打字；长按框里可以「粘贴」复制来的文字。点「保存」才会存下来，存的时候会检查一遍，没通过就不存、原来的那份不变。</string>
+    <string name="persona_edit_hint">在这里写，或者长按粘贴</string>
+    <string name="persona_edit_save">保存</string>
+    <string name="persona_edit_saved">已保存 %1$s</string>
+    <string name="persona_edit_problem">没有存：%1$s</string>
+    <string name="persona_edit_failed">存不下来</string>
+    <string name="persona_edit_example">填入示例的写法</string>
+    <string name="persona_edit_example_note">「填入示例的写法」会把程序自带的示例人设里这一份的原文放进框里，给你当格式的参考：照着改成你自己的。</string>
+    <string name="persona_edit_example_confirm">框里已经有字了。换成示例的写法？现在框里的字会被换掉（还没点保存的话，盘上原来的那份不受影响）。</string>
+    <string name="persona_edit_example_yes">换成示例</string>
+    <string name="persona_edit_keep">接着写</string>
+    <string name="persona_edit_delete">删掉这一份</string>
+    <string name="persona_edit_delete_confirm">把手机里的 %1$s 删掉？删了就没有了；你电脑上、手机「文件」里的原件不受影响。</string>
+    <string name="persona_edit_leave_confirm">改过的还没有保存。不存就走吗？</string>
+    <string name="persona_edit_leave_yes">不存了</string>
+    <string name="persona_file_line">%1$s　%2$s　%3$s</string>
+    <string name="persona_file_identity">核心人格</string>
+    <string name="persona_file_persona">名字和称呼</string>
+    <string name="persona_file_lore">资料库</string>
+    <string name="persona_no_identity">还缺 identity.md（核心人格）：没有它，她不知道自己是谁，所以这份人设还不能用。</string>
+    <string name="persona_summary">她叫：%1$s　她叫你：%2$s　代词：%3$s　资料库：%4$d 条</string>
+    <string name="persona_unnamed">（没写名字）</string>
+    <string name="persona_unused">persona.toml 里这几项手机版现在还用不上，先放着：%1$s</string>
+    <string name="persona_broken">这份人设读不了：%1$s</string>
+    <string name="persona_import">导入文件…</string>
+    <string name="persona_importing">正在读你挑的文件…</string>
+    <string name="persona_clear">全部清空</string>
+    <string name="persona_clear_confirm">把手机里你自己的人设文件（导入的和直接写的）都删掉？你电脑上、手机「文件」里的原件不受影响。</string>
+    <string name="persona_clear_yes">删掉</string>
+    <string name="persona_clear_no">不删</string>
+    <string name="persona_report_ok">收下了：%1$s</string>
+    <string name="persona_report_rejected">没有收「%1$s」：%2$s</string>
+    <string name="persona_report_nothing">没有挑到文件。</string>
+    <string name="persona_section_choose">用哪一份</string>
+    <string name="persona_use_example">换回示例人设（%1$s）</string>
+    <string name="persona_use_mine">用我自己的人设</string>
+    <string name="persona_choose_none">现在用的是示例人设。有了你自己的人设（至少要有「核心人格」）以后，可以在这里换。</string>
+    <string name="persona_choose_note">换人设以后，之前的对话不带过来（那是和另一个角色说的）。</string>
+    <string name="persona_switched">已经换成你自己的人设</string>
+    <string name="persona_picker_missing">这台手机上打不开系统的「选文件」界面。</string>
+    <string name="persona_save_failed_name">保存</string>
+    <string name="persona_section_format">文件怎么写</string>
+    <string name="persona_format">认这几个文件名（别的不收）：\n\nidentity.md　核心人格：她是谁、性格、说话的习惯。必须有。\npersona.toml　名字和称呼：她叫什么、怎么称呼你。\nbiography.md　经历。\nrelationships.md　关系。\nworld.md　世界观。\nlore.md　资料库：很多条零散的设定，聊到相关的话题时她才会想起其中几条。\n\n可以一次挑好几个文件，也可以把它们打成一个 zip 压缩包来挑。文件要是 UTF-8 编码的文字文件。再导入一次同名的文件，会盖掉原来的那份；没挑到的不动。\n\n写法和电脑版一样，可以参考电脑版自带的示例人设。</string>
+
+    <!-- 日志 -->
+    <string name="copy_log">复制最近的日志</string>
+    <string name="log_open">看日志</string>
+    <string name="log_title">日志</string>
+    <string name="log_refresh">刷新</string>
+    <string name="log_save">全部存成文件…</string>
+    <string name="log_filter_all">全部</string>
+    <string name="log_filter_wakes">自己醒来</string>
+    <string name="log_filter_problems">出错的</string>
+    <string name="log_filter_empty">这一类现在一条都没有。</string>
+    <string name="log_count">共 %1$d 条，下面是第 %2$d–%3$d 条。最新的在最上面。</string>
+    <string name="log_newer">← 更新的</string>
+    <string name="log_older">更早的 →</string>
+    <string name="log_copy_page">复制这一页</string>
+    <string name="log_saved">已存成文件（%1$.0f KB）</string>
+    <string name="log_save_failed">没有存成：那个位置写不进去。换一个位置再试。</string>
+    <string name="log_note">日志存在这个应用自己的私有目录里。程序不会把日志发到任何地方；只有你自己点「复制」或者「存成文件」，日志才会离开这个应用。日志里不记你说了什么、她说了什么，只记字数；也不记密钥和人设的内容。</string>
+    <string name="log_copied">已复制最近的日志（%1$d 字）</string>
+    <string name="log_empty">还没有日志</string>
+    <string name="log_clip_label">ATI 日志</string>
+
+    <!-- 记忆 -->
+    <string name="section_memory">记忆</string>
+    <string name="memory_summary">你们说过的话、她自己记下的事，都存在这台手机上；关了再开，她还记得。</string>
+    <string name="memory_open">她记了什么、备份和恢复</string>
+    <string name="notice_past_talk">—— 以上是之前说过的话 ——</string>
+    <string name="notice_memory_unavailable">[提示] 记忆库现在用不了（%1$s）。这一次说的话存不下来；别的照常能用。</string>
+    <string name="notice_memory_recovered">[提示] %1$s</string>
+    <string name="notice_memory_restored">[提示] 记忆已经从备份恢复。</string>
+    <string name="notice_memory_cleared">[提示] 记忆已经清空，从头开始。</string>
+
+    <string name="memory_title">记忆</string>
+    <string name="memory_intro">她的记忆存在这个应用自己的私有目录里，别的应用读不到，也不会传到任何地方（发给模型的那一部分除外：每次她做决定，相关的记忆会和你的话一起发给你选的模型服务）。\n\n存下来的有两样：一是你们说过的每一句话和她做过的每个动作，照实记着；二是「长期记忆」——值得长期记住的事。长期记忆有两个来源：她自己用「记住」这个动作记下的；以及程序在她闲下来时请模型从最近的经历里挑出来的（见下面「自动整理」，可以关）。</string>
+    <string name="memory_whose">这是「%1$s」的记忆</string>
+    <string name="memory_unavailable">记忆库现在用不了：%1$s。</string>
+    <string name="memory_read_failed">读写记忆库的时候出错了。</string>
+    <string name="memory_counts">说过的话 %1$d 句 · 长期记忆 %2$d 条 · 没做完的事 %3$d 件 · 一共运行过 %4$d 次</string>
+    <string name="memory_counts_disputed">有 %1$d 条互相矛盾，两边都留着</string>
+    <string name="memory_counts_blurred">有 %1$d 条很久没想起，她只记得个大概了</string>
+
+    <string name="memory_section_memories">长期记忆</string>
+    <string name="memory_memories_note">新的在上面。删掉以后她就不再记得这一条（当时说的原话还在聊天记录里）。</string>
+    <string name="memory_memories_empty">还没有记下任何事。</string>
+    <string name="memory_section_consolidate">自动整理</string>
+    <string name="memory_consolidate_note">她闲下来的时候，程序会单独请模型看一遍最近发生的事，把值得长期记住的挑出来，记成下面的「长期记忆」（和电脑版一样）。攒够 8 件新的事、她闲了 30 秒以后才整理一次，每天最多 24 次；屏幕关着、暂停的时候不整理。\n\n每整理一次就是一次模型调用，会花一点钱。整理时把最近这几件事的原话发给你选的模型服务。关掉以后，只有她自己主动记的事才会出现在下面。</string>
+    <string name="memory_consolidate_on">现在：开着。今天整理了 %1$d 次。</string>
+    <string name="memory_consolidate_off">现在：关着。</string>
+    <string name="memory_consolidate_running">正在整理……</string>
+    <string name="memory_consolidate_last">上一次：%1$s</string>
+    <string name="memory_consolidate_absent">她现在不在（窗口没开）。整理只在她在的时候做。</string>
+    <string name="memory_consolidate_mock">现在用的是测试后端，它不是模型，不会整理。</string>
+    <string name="memory_consolidate_turn_off">关掉自动整理</string>
+    <string name="memory_consolidate_turn_on">打开自动整理</string>
+    <string name="memory_consolidate_now">现在整理一次</string>
+    <string name="memory_refresh">刷新</string>
+    <string name="memory_item_head">#%1$d · %2$s · %3$s</string>
+    <string name="memory_mark_disputed">有矛盾</string>
+    <string name="memory_mark_blurred">记不太清了</string>
+    <string name="memory_delete">删除</string>
+    <string name="memory_box_hint">点一条可以看全文。</string>
+    <string name="memory_box_hint_more">一共 %1$d 条，在框里上下滑着看；点一条可以看全文。</string>
+    <string name="memory_whole_close">关上</string>
+    <string name="memory_list_more">这里只列出最新的 %1$d 条。</string>
+    <string name="memory_delete_confirm">删除记忆 #%1$d？删掉以后找不回来（除非从备份恢复）。</string>
+    <string name="memory_delete_yes">删除</string>
+    <string name="memory_no">不了</string>
+
+    <string name="memory_section_tasks">她记着要做的事</string>
+    <string name="memory_tasks_empty">没有。</string>
+    <string name="memory_task_head">#%1$d · %2$s 记下</string>
+    <string name="memory_task_due">定在 %1$s</string>
+    <string name="memory_task_delete_confirm">删除事项 #%1$d？</string>
+
+    <string name="memory_section_backup">备份和恢复</string>
+    <string name="memory_backup_note">「备份到文件」把这一份记忆完整地存成一个文件，放到你指定的地方（手机里的文件夹、网盘都行）。这个文件里有你们说过的全部的话，没有加密，请自己保管好；模型的密钥不在里面。\n\n「从文件恢复」用你选的备份文件换掉现在的记忆。换之前，现在的记忆会自动留一份在下面的列表里，可以反悔。</string>
+    <string name="memory_export">备份到文件…</string>
+    <string name="memory_import">从文件恢复…</string>
+    <string name="memory_busy">正在拷文件……</string>
+    <string name="memory_export_done">已经备份到你选的地方（%1$s）。</string>
+    <string name="memory_export_failed">没有备份成：写不进你选的地方。</string>
+    <string name="memory_import_unreadable">读不了你选的那个文件。</string>
+    <string name="memory_import_too_big">你选的文件太大了，不像是记忆的备份。</string>
+    <string name="memory_import_rejected">这个文件不能用来恢复：%1$s。现在的记忆没有动。</string>
+    <string name="memory_restore_confirm">用这份备份换掉现在的记忆？\n\n现在的记忆会先留一份在「程序自己留的备份」里，可以再换回来。她在的话，窗口里的对话会跟着换成备份里的。</string>
+    <string name="memory_restore_yes">换成这份备份</string>
+    <string name="memory_restore_done">已经恢复。换掉之前的那一份留在下面的列表里。</string>
+    <string name="memory_restore_failed">没有成功，记忆保持原样。</string>
+
+    <string name="memory_section_kept">程序自己留的备份</string>
+    <string name="memory_kept_note">都在这台手机上、这个应用的私有目录里：大约每天自动备一份（最多留 10 份），恢复、清空之前也各留一份。卸载应用会连它们一起删掉，所以要紧的请用上面的「备份到文件」另存一份。</string>
+    <string name="memory_kept_empty">还没有。</string>
+    <string name="memory_kept_item">%1$s · %2$s · %3$s</string>
+    <string name="memory_kept_auto">自动备份</string>
+    <string name="memory_kept_before_restore">恢复之前留的</string>
+    <string name="memory_kept_before_clear">清空之前留的</string>
+    <string name="memory_kept_before_upgrade">升级之前留的</string>
+    <string name="memory_kept_other">手动备份</string>
+    <string name="memory_kept_restore">恢复…</string>
+
+    <string name="memory_section_clear">从头开始</string>
+    <string name="memory_clear_note">清空这份人设的全部记忆：说过的话、长期记忆、记着要做的事。清空之前会自动留一份在上面的列表里。</string>
+    <string name="memory_clear">清空全部记忆</string>
+    <string name="memory_clear_confirm">清空全部记忆？\n\n她会忘掉你们说过的一切，从头开始。清空之前的记忆会留一份在「程序自己留的备份」里，可以恢复。</string>
+    <string name="memory_clear_yes">清空</string>
+    <string name="memory_clear_done">已经清空。清空之前的那一份留在上面的列表里。</string>
+
+    <!-- 主界面：她的情绪、能力 -->
+    <string name="section_emotion">她的情绪</string>
+    <string name="emotion_summary_absent">她在的时候，程序会按发生的事和时间算她的心情、精力、困意；困了她可以自己去睡。</string>
+    <string name="emotion_open">情绪、睡觉</string>
+    <string name="emotion_wake_her">叫醒她</string>
+    <string name="section_capability">能力</string>
+    <string name="capability_summary">现在开放给她的：%1$s</string>
+    <string name="capability_open">开放、收回能力</string>
+
+    <!-- 「她的情绪」页 -->
+    <string name="emotion_title">她的情绪</string>
+    <string name="emotion_intro">这一页上的数是程序算的，不是模型说的：有人来找她、动作没成、很久没人理、时间过去……都会让它们变。每次她做决定时，程序把「现在的状态」交给模型；表不表现出来、怎么表现，由她自己定。她也可以在决定里说自己现在是什么心情，程序会把它算进去（不完全照搬）。\n\n困意醒着慢慢涨，只有真的去睡才会掉。睡不睡由她自己用「去睡觉」这个动作决定，程序不替她睡。</string>
+    <string name="emotion_section_now">现在</string>
+    <string name="emotion_absent">她现在不在（程序已经退出）。打开她的窗口以后，这里会显示她现在的情绪。</string>
+    <string name="emotion_no_memory">记忆库现在用不了，情绪只在这一次运行里算，记不下来。</string>
+    <string name="emotion_drowsy">困意 %1$d（50 是不困也不特别精神）</string>
+    <string name="emotion_drowsy_off">困意不算：「自己去睡觉」这项能力现在没有开放。</string>
+    <string name="emotion_combos">同时偏高的：%1$s</string>
+    <string name="emotion_awake">她现在醒着。</string>
+    <string name="emotion_asleep_light">现在睡得浅，弄 %1$d 次就醒。</string>
+    <string name="emotion_asleep_normal">现在睡得一般，要弄 %1$d 次才醒。</string>
+    <string name="emotion_asleep_deep">现在睡得沉，要弄 %1$d 次才醒。</string>
+    <string name="emotion_asleep_note">弄醒的办法：摇一摇手机，或者拖着她的窗口来回晃、连着点、按住窗口，几分钟里来够次数。没睡够被弄醒，她会有点起床气。点下面的「叫醒她」一次就醒。</string>
+    <string name="emotion_radar_note">十种情绪，越靠外越强（吃醋满格只有 40）。</string>
+    <string name="emotion_section_recent">最近的变化</string>
+    <string name="emotion_recent_note">新的在上面。点一条可以看当时的前后经过。</string>
+    <string name="emotion_recent_empty">还没有记下变化。</string>
+    <string name="emotion_recent_count">最近 7 天一共 %1$d 条，在框里上下滑着看。</string>
+    <string name="emotion_row_head">%1$s · %2$s</string>
+    <string name="emotion_detail_close">关上</string>
+    <string name="emotion_section_remind">说了去睡，就真的去睡</string>
+    <string name="emotion_remind_note">她在话里说「我去睡了」，却没有用「去睡觉」这个动作时，她其实还醒着。开着这一项，程序会把这件事告诉她一次，让她重新决定：真要睡就补上动作，只是随口一说就照原样。这会多一次模型调用。程序不会替她睡。</string>
+    <string name="emotion_remind_on">现在：开着。</string>
+    <string name="emotion_remind_off">现在：关着。</string>
+    <string name="emotion_remind_turn_off">关掉</string>
+    <string name="emotion_remind_turn_on">打开</string>
+    <string name="emotion_section_reset">回到平静</string>
+    <string name="emotion_reset_note">把心情、无聊和各种情绪拉回平常的样子（困意不动）。这一下会记在上面的列表里，她也会知道是你调的。</string>
+    <string name="emotion_reset">让她回到平静</string>
+    <string name="emotion_reset_confirm">让她回到平静？\n\n心情回到 0，无聊回到 0，各种情绪回到平常的样子。</string>
+    <string name="emotion_reset_yes">回到平静</string>
+    <string name="emotion_reset_done">已经回到平静。</string>
+    <string name="emotion_no">不了</string>
+
+    <!-- 「能力」页 -->
+    <string name="capability_title">能力</string>
+    <string name="capability_intro">这里决定现在开放给她哪些能力。没开放的，她的动作协议里就没有那一项，她也不会知道有。\n\n等级只是几组预设，方便一下子开到某一步，不是好感度，也不是要她「解锁」的东西；每一项都可以单独开放、收回。改了马上生效，她不能自己改。\n\n和「动作测试」页里的开关是两道门：一个动作要两边都开着，她才用得了。</string>
+    <string name="capability_now">现在：%1$s</string>
+    <string name="capability_section_levels">按等级开放</string>
+    <string name="capability_levels_note">点哪一级，就把这一级和它以下的全部开放，以上的全部收回。</string>
+    <string name="capability_level_button">%1$s %2$s</string>
+    <string name="capability_level_current">（现在）</string>
+    <string name="capability_section_each">逐项</string>
+    <string name="capability_granted">开放</string>
+    <string name="capability_revoked">已收回</string>
+    <string name="capability_grant">开放</string>
+    <string name="capability_revoke">收回</string>
+    <string name="capability_off_in_test">（在「动作测试」页里关掉了，现在用不了）</string>
+    <string name="capability_no_memory">（记忆库现在用不了，这一项暂时没有）</string>
+    <string name="capability_note_schedule">收回以后，她写的「多久以后再醒」不起作用，程序按默认间隔叫她。</string>
+    <string name="capability_note_feel">收回以后，她做决定时看不到「现在的状态」，也不能说自己的心情；数照样在算。</string>
+    <string name="capability_note_sleep">收回以后，她不能自己去睡，困意也不再涨。已经睡着的不受影响，到点照常醒。</string>
+
+    <!-- A7：设置补全 -->
+    <string name="reappear_title">她可以把你收起的窗口自己叫出来</string>
+    <string name="reappear_note">默认不行：你亲手收起的窗口，只有你自己能打开，她也不会自己醒来。打开这一项以后，窗口收着她也照常按时醒，想出来的时候可以自己把窗口打开（出不出来是她自己定的）。随时可以关掉。</string>
+    <string name="reappear_on">现在：允许。</string>
+    <string name="reappear_off">现在：不允许。</string>
+    <string name="reappear_turn_on">允许</string>
+    <string name="reappear_turn_off">不允许</string>
+    <string name="reappear_confirm">允许以后，你收起的窗口她可以自己打开，收着的时候她也会照常自己醒来（接着真实模型的话，每次醒来都是一次调用）。确定吗？</string>
+    <string name="reappear_confirm_yes">允许</string>
+    <string name="reappear_confirm_no">算了</string>
+
+    <string name="emotion_section_shake">摇手机能叫醒她</string>
+    <string name="emotion_shake_note">她睡着、屏幕亮着并且解了锁的时候，程序听手机有没有被摇（不需要任何权限，别的时候不听）。关掉以后摇手机弄不醒她，拖着窗口来回晃、连着点、按住窗口照样可以；她睡着时你发话，窗口里的说明也不再叫你摇手机。</string>
+
+    <string name="section_run">运行状态</string>
+    <string name="run_absent">她现在不在（没在运行）。</string>
+    <string name="run_consolidation">今天整理记忆调用了 %1$d 次</string>
+    <string name="run_refresh">刷新</string>
+
+    <string name="section_about">关于</string>
+    <string name="about_summary">使用说明、已知问题、她的数据放在哪、怎么完全退出。</string>
+    <string name="about_open">打开</string>
+    <string name="about_title">关于</string>
+    <string name="about_intro">ATI（Augustine — Text Interface）：一个住在悬浮窗里的 AI 角色。窗口是她的身体：她会自己打字、挪窗口、缩放、变淡、收起来，也会什么都不做。她说什么、做什么都是模型当时的决定，程序不替她编台词。</string>
+    <string name="about_build_release">正式版（签名的安装包，别的电脑接上数据线也读不到她的数据）</string>
+    <string name="about_build_debug">调试版（开发用：只在开发的电脑上用）</string>
+    <string name="about_section_docs">说明</string>
+    <string name="about_guide">使用说明</string>
+    <string name="about_known">已知问题</string>
+    <string name="about_section_data">她的数据放在哪</string>
+    <string name="about_data">记忆、人设、设置、日志都在这个应用自己的私有目录里，别的应用读不到，程序也不会发到任何地方（只有接着的模型服务会收到每次想事情要用的那些）。
+
+卸载这个应用，这些会跟着一起删掉。要留着：先在「记忆」页点「备份到文件」，重装以后再「从文件恢复」。
+
+模型的密钥用手机系统的密钥库加密保存，不进日志，也不随备份导出：重装以后要重新填。</string>
+    <string name="about_section_exit">怎么完全退出</string>
+    <string name="about_exit">主界面的「退出」，或者通知栏里那条常驻通知上的「退出」。退出以后她不再醒来、不再调用模型，悬浮窗和通知都没了；再点桌面图标就重新开始（记忆都在）。
+
+只是不想被打扰：用「暂停」或者「自主活动」页的免打扰。</string>
+    <string name="about_section_cost">花钱的事</string>
+    <string name="about_cost">接着真实模型的时候，她每想一次事情（你发话、她自己醒来、空闲时整理记忆）都是一次调用，按那一家的价钱算。主界面的「运行状态」能看这次运行用了多少；「自主活动」页能定她每天最多自己醒几次，也能整个关掉。</string>
+    <string name="about_section_permissions">要了哪些权限</string>
+    <string name="about_permissions">只有三样：显示在其他应用上层（悬浮窗）、通知（常驻的那一条）、联网（连模型）。不读通知、短信、联系人、相册、位置，不录音，不截屏，不在别的应用里替你操作任何东西。</string>
+    <string name="about_section_battery">别让系统把她关掉</string>
+    <string name="about_battery">有的手机（OPPO、小米、华为、vivo……）爱清后台。她被清掉以后不会自己醒来。在「自主活动」页最下面有去设置的入口。</string>
+    <string name="about_battery_open">去「自主活动」页</string>
+    <string name="doc_missing">（这份说明没有打包进来）</string>
+    <!-- 给她看（B1） -->
+    <string name="section_show">给她看</string>
+    <string name="show_main_note">选一张图片、一段视频或一个文件给她看，可以附一句话。在别的应用里点「分享」选 ATI 也行。</string>
+    <string name="show_open">给她看点东西</string>
+    <string name="camera_open">打开摄像头给她看</string>
+    <!-- 摄像头（B2） -->
+    <string name="camera_title">摄像头</string>
+    <string name="camera_intro">打开以后，画面一直显示在这一页上；每隔一段，把那一刻的画面交给看图模型看一眼，描述交给她，她自己决定说不说话。\n不录像、不存照片，画面看完就丢。离开这一页、锁屏、退出程序，摄像头就关。每一眼都是一次看图调用（花钱）；画面和上一眼差不多时跳过。</string>
+    <string name="camera_vision_line">看图：%1$s</string>
+    <string name="camera_start">开始给她看</string>
+    <string name="camera_stop">停</string>
+    <string name="camera_switch">换前后摄像头</string>
+    <string name="camera_off">摄像头关着。</string>
+    <string name="camera_on">● 正在给她看（开了 %1$s，看了 %2$d 眼，跳过 %3$d 次）</string>
+    <string name="camera_minutes_short">不到 1 分钟</string>
+    <string name="camera_minutes">%1$d 分钟</string>
+    <string name="camera_next">下一眼：还有 %1$d 秒</string>
+    <string name="camera_today">今天看了 %1$d 眼（每天最多 %2$d 眼）。</string>
+    <string name="camera_looking">正在看这一眼……</string>
+    <string name="camera_looked">%1$s 看了一眼，交给她了。</string>
+    <string name="camera_skipped">%1$s %2$s</string>
+    <string name="camera_failed">%1$s 这一眼没看成：%2$s</string>
+    <string name="camera_too_many_errors">连着 %1$d 眼都没看成，先停了。检查一下看图模型，再重新开。</string>
+    <string name="camera_need_vision">还没有选看图模型：先到「看图模型」页选一个能看图的模型，才能开摄像头给她看。</string>
+    <string name="camera_vision_broken">看图模型设得不对：%1$s</string>
+    <string name="camera_not_running">她现在不在（程序没在运行）。先回主界面打开她的窗口。</string>
+    <string name="camera_no_camera">这台手机上找不到能用的摄像头。</string>
+    <string name="camera_denied">没有给相机的权限，开不了。要用的话，再点一次「开始给她看」，或者到系统设置里给 ATI 相机权限。</string>
+    <string name="camera_broken">摄像头打不开（%1$s）。可能别的应用正在用它，关掉以后再试。</string>
+    <string name="camera_left_page">离开了摄像头那一页，摄像头关了。</string>
+    <string name="camera_stopped_by_user">用户点了「停」，摄像头关了。</string>
+    <string name="camera_blocked_paused">暂停中，这一眼没看（不花钱）。</string>
+    <string name="camera_blocked_asleep">她睡着了，这一眼没看（不花钱）。</string>
+    <string name="camera_section_rules">多久看一眼、看多少</string>
+    <string name="camera_interval_line">每 %1$d 秒看一眼。</string>
+    <string name="camera_interval_less">看得勤一点</string>
+    <string name="camera_interval_more">看得少一点</string>
+    <string name="camera_interval_type">或者自己填（%1$d–%2$d 秒）</string>
+    <string name="camera_interval_apply">定下</string>
+    <string name="camera_interval_bad">间隔要填 %1$d 到 %2$d 之间的整数（秒），没有改。</string>
+    <string name="camera_daily_line">每天最多看 %1$d 眼（今天看了 %2$d 眼）。</string>
+    <string name="camera_daily_less">少 50 眼</string>
+    <string name="camera_daily_more">多 50 眼</string>
+    <string name="camera_max_line">一次最长开 %1$d 分钟，到了自动关。</string>
+    <string name="camera_max_less">少 15 分钟</string>
+    <string name="camera_max_more">多 15 分钟</string>
+    <string name="camera_skip_on">画面和上一眼差不多时跳过：开着（省钱）</string>
+    <string name="camera_skip_off">画面和上一眼差不多时跳过：关着（每一眼都看）</string>
+    <string name="camera_skip_toggle">切换</string>
+    <string name="notice_camera_opened">（你打开了摄像头给她看：每 %1$d 秒看一眼）</string>
+    <string name="notice_camera_closed">（摄像头关了：%1$s）</string>
+    <string name="show_share_label">给她看</string>
+    <string name="show_title">给她看</string>
+    <string name="show_intro">先由一次单独的看图（图片、PDF、视频）或摘录（文字、Word、PPT、Excel、电子书）看一遍，她拿到的是描述；看了以后说不说、说什么，由她自己决定。
+文件读完就丢，不存进手机里她的目录；她对它的描述会留在交流记录里。
+每次给她看都会调用一次模型（花钱）。</string>
+    <string name="show_vision_line">看图模型：%1$s</string>
+    <string name="show_vision_open">去选看图模型</string>
+    <string name="show_today">今天给她看了 %1$d 次（每天最多 %2$d 次）</string>
+    <string name="show_section_pick">选一样</string>
+    <string name="show_pick_image">图片</string>
+    <string name="show_pick_video">视频</string>
+    <string name="show_pick_file">文件</string>
+    <string name="show_nothing_picked">还没有选。</string>
+    <string name="show_picked">选好了：%1$s</string>
+    <string name="show_picked_text">选好了：分享过来的一段文字（%1$d 个字）</string>
+    <string name="show_shared_name">分享过来的一段文字</string>
+    <string name="show_note_label">想跟她说的话（可以不写）</string>
+    <string name="show_note_hint">比如：你看这个</string>
+    <string name="show_send">给她看</string>
+    <string name="show_cancel">不给了</string>
+    <string name="show_cancelled">好，不给了。</string>
+    <string name="show_ready">点「给她看」交给她。</string>
+    <string name="show_need_vision">这一样要先选好看图模型才能给她看（上面「去选看图模型」）。</string>
+    <string name="show_pick_first">先选一样东西。</string>
+    <string name="show_not_running">她现在不在：先在主界面点「叫她出来」，再给她看。</string>
+    <string name="show_limit_reached">今天已经给她看了 %1$d 次，到上限（每天 %2$d 次）了。可以在下面调高。</string>
+    <string name="show_vision_broken">看图模型的设置不对：%1$s</string>
+    <string name="show_looking">正在看……（大文件、视频要等一会儿）</string>
+    <string name="show_done">交给她了。她看完会自己决定说不说话。</string>
+    <string name="show_failed_unknown">没看成，出了点问题（详情在日志里）。</string>
+    <string name="show_no_picker">这台手机上找不到选文件的地方。</string>
+    <string name="show_section_limit">每天最多给她看几次</string>
+    <string name="show_limit_line">现在：每天最多 %1$d 次。看图和摘录都算一次。</string>
+    <string name="notice_showed">（你给她看了：%1$s）</string>
+    <string name="show_limit_less">少 10 次</string>
+    <string name="show_limit_more">多 10 次</string>
+
+    <!-- 看图模型（B1） -->
+    <string name="vision_title">看图模型</string>
+    <string name="vision_open">看图模型</string>
+    <string name="vision_current">看图：%1$s</string>
+    <string name="vision_intro">给她看图片、PDF、视频时，先交给这里选的模型看一遍，再把描述交给她。和对话的模型分开选，可以是另一家（对话常用的 DeepSeek 看不了图）。
+和对话选了同一家时，共用同一个密钥。</string>
+    <string name="vision_none">不用</string>
+    <string name="vision_none_note">不选看图模型：图片、PDF、视频她看不了；文字类的文件照样能给她看（用对话的模型摘录）。</string>
+    <string name="vision_mock_note">不联网，回一段带「[测试]」的假描述，只用来试「给她看」的整个过程。不是真的看。</string>
+    <string name="vision_use_this">用这个</string>
+    <string name="vision_service_note">要填这一家<b>能看图</b>的模型名称（名字里常带 vision、vl、v 之类）。不确定的话，点「列出模型」挑一个，再点「试看一张小图」确认。</string>
+    <string name="vision_model_label">看图的模型名称</string>
+    <string name="vision_model_note">到这一家的文档或模型列表里找能看图的模型，照抄名字。</string>
+    <string name="vision_model_hint">能看图的模型名称</string>
+    <string name="vision_key_shared">用已经填过的这一家的密钥（和对话共用），不用再填。</string>
+    <string name="vision_key_change">换一个密钥</string>
+    <string name="vision_has_key">%1$s（已有密钥）</string>
+    <string name="vision_has_key_note">标着「已有密钥」的，是对话那边填过密钥的服务：选它不用再填密钥，只要填看图的模型名称。</string>
+    <string name="vision_list">列出模型</string>
+    <string name="vision_list_ok">连上了，这一家有 %1$d 个模型。点一个填进去（不一定都能看图）：</string>
+    <string name="vision_try">试看一张小图（会调用一次）</string>
+    <string name="vision_trying">正在给它看一张小图（白底上一个红色的圆）……</string>
+    <string name="vision_try_ok">它说：%1$s
+如果它说的是白底上一个红色的圆，这个模型就能看图。</string>
+    <string name="vision_saved">看图改成了：%1$s</string>
+</resources>

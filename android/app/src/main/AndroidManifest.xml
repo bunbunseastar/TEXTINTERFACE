@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        权限。一共只会要三样，用到的那一期才加：
+        - 显示在其他应用上层（A1）：她的窗口是一个悬浮窗。要用户在系统设置里手动允许。
+        - 通知（A1）：通知栏里那条常驻通知，上面有暂停、收起、退出。安卓 13 起要用户点允许。
+        - 联网（A3）：连你选的模型服务。只在你填了密钥、选了真实模型以后才会用到；
+          只走加密连接（见 res/xml/network_security_config.xml）。不要「查看网络状态」之类别的权限。
+
+        下面两条「前台服务」不是另外的权限，用户不会被问到：
+        它们是安卓对「挂着常驻通知、一直在后台跑」这种做法要求的声明。
+    -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- B2 摄像头：用户 2026-12-09 同意。只在「摄像头」那一页、用户点了「开始给她看」时才问、才用；离开那一页就关，不录像不存照片。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 没有摄像头的手机也能装（「摄像头」那一页会说找不到） -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- 她的数据不随系统的自动备份、换机搬家出去；备份和恢复由用户自己手动点。 -->
+    <application
+        android:name=".AtiApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_label"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/AtiTheme"
+        tools:targetApi="36">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 动作测试页：只能从主界面进，别的应用打不开。 -->
+        <activity
+            android:name=".ActionTestActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 「模型」和「人设」两个设置页：只能从主界面进，别的应用打不开。 -->
+        <activity
+            android:name=".ModelActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- 「自主活动」页：她自己醒不醒、多久一次、免打扰。只能从主界面进。 -->
+        <activity
+            android:name=".AutonomyActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- 「她的情绪」页：心情、困意、睡着没有、最近为什么变了。「能力」页：开放给她哪些能力。只能从主界面进。 -->
+        <activity
+            android:name=".EmotionActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <activity
+            android:name=".CapabilityActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <!-- 「记忆」页：看她记了什么、备份和恢复。只能从主界面进。 -->
+        <activity
+            android:name=".MemoryActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <activity
+            android:name=".PersonaActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <!-- 直接在手机上写、改一份人设文件。只能从「人设」页进。 -->
+        <activity
+            android:name=".PersonaEditActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- 「日志」页：在手机上翻看日志。只能从主界面进。 -->
+        <activity
+            android:name=".LogActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <!--
+          「给她看」（B1）：从主界面进，也能在别的应用里点「分享」选它（所以对外开着，只收「分享」这一种）。
+          分享过来的东西要用户在这一页再点「给她看」才交出去；只收 content:// 的地址（见 ShowReader）。
+        -->
+        <activity
+            android:name=".ShowActivity"
+            android:exported="true"
+            android:label="@string/show_share_label"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="video/*" />
+                <data android:mimeType="text/*" />
+                <data android:mimeType="application/*" />
+            </intent-filter>
+        </activity>
+        <!-- 「摄像头」页（B2）：只能从主界面进。手机转了方向时画面自己转过来（不重建这一页，摄像头不断）。 -->
+        <activity
+            android:name=".CameraActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <!-- 「看图」模型页：只能从主界面、「给她看」页进。 -->
+        <activity
+            android:name=".VisionActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- 「关于」页和看说明的页：只是给人看的字。只能从主界面进。 -->
+        <activity
+            android:name=".AboutActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+        <activity
+            android:name=".DocActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard" />
+
+        <!-- 她「在」的时候一直跑着的后台服务：拥有她的窗口，挂着常驻通知。别的应用调不到它。 -->
+        <service
+            android:name=".BodyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="用户自己打开的常驻悬浮窗（AI 角色的文字窗口），由用户在通知里暂停、收起或退出" />
+        </service>
+    </application>
+</manifest>

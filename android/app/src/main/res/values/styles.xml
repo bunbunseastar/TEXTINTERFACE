@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AtiTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ati_bg</item>
+        <item name="android:colorBackground">@color/ati_bg</item>
+        <item name="android:textColorPrimary">@color/ati_text</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <!-- 输入框里那根竖线、选中文字的把手，用她的字的颜色 -->
+        <item name="android:colorAccent">@color/term_text</item>
+    </style>
+</resources>

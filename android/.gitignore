@@ -1,0 +1,19 @@
+# 打包产物和工具的缓存
+.gradle/
+.kotlin/
+build/
+dist/
+
+# 只属于这台电脑的
+local.properties
+.idea/
+*.iml
+
+# 签名用的钥匙和任何机密，永远不进 Git
+*.jks
+*.keystore
+keystore.properties
+.env
+
+# Python 的缓存
+__pycache__/

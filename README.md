@@ -6,6 +6,8 @@
 
 **当前版本：1.25.1。** 只支持 Windows 10 / 11。
 
+**手机版**：安卓版在本仓库的 [`android`](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) 文件夹，是一个独立的程序，她住在手机的悬浮窗里，电脑不用开（版本 0.10.1，安装包在 Releases 页）。
+
 > **声明**：这是一个 vibe coding 项目。所有代码都是 Claude Code 和 Codex 写的；作者不是程序员，只负责提想法、试用和验收。
 
 ## 她能做什么
