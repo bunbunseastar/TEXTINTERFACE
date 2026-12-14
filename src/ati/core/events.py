@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QObject, Signal
 
@@ -70,6 +70,7 @@ HOUSEMATE_SPOKE = "housemate_spoke"
 OVERHEARD = "overheard"
 #: 两个角色（P26）：另一个角色碰了她的窗口（撞、挤、贴上、拉拽），或者躲开了她、和她分开了
 HOUSEMATE_TOUCHED = "housemate_touched"
+HOUSEMATE_INVITED = "housemate_invited"
 
 #: 给模型看的事件说明
 EVENT_DESCRIPTIONS: dict[str, str] = {
@@ -99,6 +100,7 @@ EVENT_DESCRIPTIONS: dict[str, str] = {
     CAPABILITY_REVOKED: "用户收回了你的一些能力。",
     APP_SHUTDOWN: "程序准备退出。",
     HOUSEMATE_SPOKE: "和你住在一起的另一个角色对你说话了（她说的话在「你听到的」里）。回不回、怎么回，由你决定。",
+    HOUSEMATE_INVITED: "你和同住者见面了。",
     OVERHEARD: "你在旁边听到了房间里的话（在「你听到的」里）。插不插话、说不说，由你决定。",
     HOUSEMATE_TOUCHED: "和你住在一起的另一个角色碰了你的窗口（撞、挤、贴上、拉拽），或者躲开了你、和你分开了。怎么回应由你决定。",
 }
@@ -109,10 +111,12 @@ WINDOW_EVENTS = frozenset({WINDOW_RESIZED, WINDOW_MINIMIZED, WINDOW_RESTORED, WI
 #: （附加包登记的事件也会加进来，见下面的 register_observed，所以它是可以加东西的集合）
 OBSERVED_EVENTS: set[str] = set(WINDOW_EVENTS) | {
     USER_RETURNED, CAPABILITY_UNLOCKED, CAPABILITY_REVOKED, TASK_DUE, LEARNING_FINISHED, WISH_ANSWERED, ALARM_RANG,
-    WOKE_UP, MUSIC_PLAYING, SCREEN_SEEN, SCREEN_SHARE_ENDED, HOUSEMATE_SPOKE, HOUSEMATE_TOUCHED, OVERHEARD,
+    WOKE_UP, MUSIC_PLAYING, SCREEN_SEEN, SCREEN_SHARE_ENDED, HOUSEMATE_SPOKE, HOUSEMATE_TOUCHED, HOUSEMATE_INVITED, OVERHEARD,
 }
 #: 其中只是记下来、等下一次事件一并告诉角色，不为它单独唤醒的
 QUIET_OBSERVED_EVENTS = frozenset({CAPABILITY_REVOKED, WINDOW_MOVED, WINDOW_PINNED, SCREEN_SHARE_ENDED})
+#: 一轮里最多告诉她最近几眼看到的屏幕（1.31.0：间隔可以很短，两次醒来之间会攒下很多眼）
+MAX_LOOKS_PER_TURN = 3
 #: 只记录、不唤醒角色的事件
 RECORD_ONLY_EVENTS = frozenset({ACTION_COMPLETED, APP_SHUTDOWN})
 #: 多个事件合并成一次唤醒时，用哪一个作为这次唤醒的类型（排在前面的优先）
@@ -121,6 +125,7 @@ WAKE_PRIORITY: list[str] = [
     WOKE_UP,
     HOUSEMATE_SPOKE,
     HOUSEMATE_TOUCHED,
+    HOUSEMATE_INVITED,
     OVERHEARD,
     ALARM_RANG,
     TASK_DUE,
@@ -185,6 +190,8 @@ class Event:
     at: float = field(default_factory=time.time)
     #: 她听到的话（P25：同住的角色说的、旁听到的用户的话），一条一句。给模型看、记进她的记忆，不进日志
     heard: tuple[str, ...] = ()
+    #: 实际和她直接互动的角色，来自房间而非话语内容；旁听不算。
+    peer_id: str | None = None
 
     @property
     def wakes(self) -> bool:
@@ -211,3 +218,15 @@ class EventBus(QObject):
     def publish(self, event: Event) -> None:
         log.debug("事件：%s %s", event.type, "；".join(event.details))
         self.published.emit(event)
+
+
+def only_recent_looks(events: list[Event]) -> list[Event]:
+    """屏幕看了很多眼时只留最近几眼（MAX_LOOKS_PER_TURN），并写明前面还看了几眼。别的事一件不少。"""
+    looks = [index for index, event in enumerate(events) if event.type == SCREEN_SEEN]
+    dropped = set(looks[:-MAX_LOOKS_PER_TURN])
+    if not dropped:
+        return events
+    first = looks[len(dropped)]
+    note = f"这之前还看了 {len(dropped)} 眼，太多了没有列出来，只给你最近的 {MAX_LOOKS_PER_TURN} 眼。"
+    return [replace(event, details=(note, *event.details)) if index == first else event
+            for index, event in enumerate(events) if index not in dropped]

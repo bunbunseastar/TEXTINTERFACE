@@ -35,6 +35,7 @@ import ati.core.actions.PermissionManager
 import ati.core.actions.buildDefaultRegistry
 import ati.core.actions.ActionRegistry
 import ati.core.agent.Agent
+import ati.core.agent.AgentConfig
 import ati.core.agent.CapabilityManager
 import ati.core.agent.EVENT_DESCRIPTIONS
 import ati.core.agent.RunStats
@@ -285,14 +286,15 @@ class BodyService : Service() {
         val backend = buildBackend(app)
         agent = Agent(
             body, backend.provider, runner, app.logs.logger("ati.agent"), executor,
-            builderFor(persona), mainThread,
+            builderFor(persona), mainThread, config = AgentConfig.phone(),
         )
         // 她睡着的时候，用户发的话先收着；她说了去睡却没带动作，把这件事告诉她一次
         agent.sleepGate = { slumber.hold(it) }
         agent.asleep = { slumber.asleep }
         agent.reminder = slumber::onlySaidNote
-        agent.userInput = { emotion.onUserMessage() }
-        agent.userShowed = { emotion.onUserShowed() }
+        agent.waitingForDesktop = { app.desktopLink.waitingForDesktop }
+        agent.userInput = { app.desktopLink.take(); emotion.onUserMessage() }
+        agent.userShowed = { app.desktopLink.take(); emotion.onUserShowed() }
         // 空闲时整理记忆：单独的一次模型调用，走自己的线程，不和她回话抢
         memoryThread = Executors.newSingleThreadExecutor { task -> Thread(task, "ati-memory") }
         consolidator = MemoryConsolidator(
@@ -325,6 +327,7 @@ class BodyService : Service() {
                 emotion.onTurn(turn, feelings = permissions.isGranted(FEEL_EMOTION), eventId = eventId)
                 app.wakeJournal.turnFinished(turn)
                 scheduler.onTurnFinished(turn)
+                if (eventId != null) app.desktopLink.turnSaved()
                 // 过一会儿（她闲下来以后）看看要不要整理记忆
                 consolidator.scheduleCheck()
             }
@@ -332,6 +335,7 @@ class BodyService : Service() {
         app.scheduler = scheduler
         app.emotion = emotion
         app.slumber = slumber
+        app.desktopLink.start(persona)
         slumber.addListener(object : Slumber.Listener {
             override fun changed() = onSlumberChanged()
 
@@ -579,6 +583,7 @@ class BodyService : Service() {
         val switched = memory.slot != slot
         if (switched) consolidator.forget()
         memory.switchTo(slot)
+        (application as AtiApp).desktopLink.start(persona)
         if (switched) memory.autoBackup()
         memoryNaming = namingFor(persona)
         emotion.tendencies = tendenciesFor()
@@ -614,6 +619,7 @@ class BodyService : Service() {
         persona.character, registry, permissions, scheduler::describeForModel, memory,
         consolidates = { prefs.memoryConsolidate && agent.currentProvider !is MockProvider },
         emotionStatus = emotion::describeForModel,
+        desktop = { (application as AtiApp).desktopLink.archive },
     )
 
     /** 把上一次最后说的几句摆回窗口里（只是摆出来给用户看，她不会因为它们再被叫醒）。 */
@@ -653,6 +659,7 @@ class BodyService : Service() {
     private fun onMemoryReplaced(cleared: Boolean) {
         if (shutDownDone) return
         val persona = loadPersona(application as AtiApp)
+        (application as AtiApp).desktopLink.start(persona, restored = true)
         // 正在整理的那一次是照着换掉之前的记录做的，不能用了
         consolidator.forget()
         emotion.reload()
@@ -786,6 +793,7 @@ class BodyService : Service() {
     private fun shutDown() {
         if (shutDownDone) return
         shutDownDone = true
+        (application as AtiApp).desktopLink.stop()
         (application as AtiApp).actionDesk = null
         (application as AtiApp).brain = null
         (application as AtiApp).scheduler = null

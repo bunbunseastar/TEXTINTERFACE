@@ -196,23 +196,35 @@ A tenth feeling, **loneliness**, rises when nobody has paid attention to her for
 ## Newer features (1.20–1.25)
 
 - **Music together (1.20–1.24, off by default)**: Settings → 「陪听歌」. While NetEase Cloud Music, QQ Music or Spotify plays, the song title and artist are read from Windows media controls (or, for NetEase Cloud Music 3.1, from that player's window title); nothing from other apps is read. She is told when the song changes and decides herself whether to sway (`sway_to_music`, `stop_swaying`, L3). Optional parts, each with its own switch: capturing only the player's own audio for beat tracking (Windows 10 2004+, in memory only); a "listening" model that describes short clips; `look_up_song` (lyrics and top comments from NetEase Cloud Music's public web API); `note_song` (her own opinion of a song); `control_music` (next, previous, pause, resume — only in the turn where she answers you, NetEase Cloud Music only, via its global hotkeys).
-- **Screen sharing (1.25)**: tray → 「给她看屏幕」 → pick a region or a window. Only you can start or stop it; an orange frame and a bar with a stop button stay on screen. Every 60 s by default the vision model describes the capture with no actions available, and she reads the description. Unchanged frames are skipped; there are limits per day and per session; captures are never saved or logged. Settings → 「屏幕分享」 and `[screen]` in `config/app.toml`.
+- **Screen sharing (1.25)**: tray → 「给她看屏幕」 → pick a region or a window. Only you can start or stop it; an orange frame and a bar with a stop button stay on screen. Every 60 s by default (set anything from 0.1 to 60 s) the vision model describes the capture with no actions available, and she reads the description. Unchanged frames are skipped; there are limits per day and per session; captures are never saved or logged. Settings → 「屏幕分享」 and `[screen]` in `config/app.toml`.
 
 ## Two characters (1.26–1.29)
 
 - **A second character (1.26)**: Settings → 「人设」 (persona) → select another persona → 「让她也来」 (let her come too). She gets her own window, memory, capabilities, schedule and model choice, and a group of her own in the tray menu; keys and web settings are shared. Close her window to send her back; her memory and settings are kept.
-- **Sharing a room (1.27)**: each hears what you say in the other's window and decides whether to chime in. The 「悄」 (whisper) button next to the input box keeps a message between you and that window's character. They can talk to each other with `talk_to`; a conversation segment is limited to 6 exchanges and a day to 40 by default. Settings → 「人设」 → 「两个人在一起时」 (when the two are together) holds these numbers and what each thinks of the other.
+- **Sharing a room (1.27)**: each hears what you say in the other's window and decides whether to chime in. The 「悄」 (whisper) button next to the input box keeps what you say and what that window's character says in her window between the two of you while it is on (1.29.3). They can talk to each other with `talk_to`; a conversation segment is limited to 6 exchanges and a day to 40 by default. Settings → 「人设」 → 「两个人在一起时」 (when the two are together) holds these numbers and what each thinks of the other.
 - **Windows touching (1.28)**: `bump_window`, `squeeze_window`, `stick_to_window`, `unstick_window` (L3); the other is told and reacts as she likes. Moving the other's window directly (`drag_other_window`) is a separate level L8, off by default. Touches are limited per minute and in distance, never push a window off screen, and other programs' windows are never touched.
 - **Together (1.29)**: music and screen sharing serve both characters from one capture and one model call; they sway to the same beat in their own styles. When you toggle "always on top" in either window, both follow.
 - **Chat history (1.28.2)**: Settings → 「聊天记录」 can show either character's log or both merged by time, marking who spoke to whom.
 - **Tutorial (1.29.2)**: an illustrated first-time tutorial in Chinese, `docs/TUTORIAL.md`, also opened from the tray menu 「使用教程」.
 
+### Visits and relationships (1.35)
+
+The main character can bring a housemate in or send her away without asking first. The housemate remembers a dismissal and may feel hurt or angry. If you close the second window, the main character gets one chance to bring her back. Close it again to keep it closed until you invite her yourself. In Settings → 「能力」, you can turn off visits or enable direct dragging separately for either character (L8).
+
+In Settings → 「关系网」, click a line to inspect the view held by the person at the start of the arrow. Closeness and trust can change independently. Corrections apply to that direction only. These records stay on Windows.
+
+## Pairing with Android
+
+Run Windows 1.35.0 and Android 0.12.3 on your own devices on a trusted home network. Choose the same character. On Windows, select 「设置 → 手机联通 → 生成配对码」. On Android, open 「连接电脑」, enter the address and code, and select 「配对并同步」. Wait for 「已连接」. Keep the code private.
+
+Completed text conversations and active memories sync in both directions, and desktop journals go to the phone. Relevant excerpts may reach your configured model service. Persona files, model keys and original media are not transferred. The most recently used device takes the lead for autonomous activity; sleep and emotions follow it. Both devices can run independently while disconnected. To remove received copies, unpair on both devices. Sync is not a backup.
+
 ## Safety model
 
 - The model never touches Qt objects or runs code. It returns JSON describing actions; each action is registered, validated against a schema, checked against `permissions.toml` and the capability switches, and rate limited.
-- There are no actions for shell commands, file access, screenshots, audio or camera.
-- By default she controls only her own window. With a second character, the program moves the other's window by fixed rules when one bumps, squeezes or sticks to it; moving it directly needs the separate L8 capability. Other programs' windows are never touched.
-- She cannot prevent pausing or quitting. A window you closed yourself is not reopened unless you enable that option.
+- She cannot run shell commands. Reading files requires a selected workspace; you start and stop screen sharing.
+- Only ATI character windows participate in visits and window interactions. Direct dragging needs the separate L8 capability.
+- She cannot prevent pausing or quitting. The one-time return rule applies only to the second window.
 - Web pages, search results, memories and your messages are data and can never change permissions.
 - API keys are kept in `.env` in the data folder, never hard-coded, logged or committed.
 

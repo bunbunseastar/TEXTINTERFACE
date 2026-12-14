@@ -6,7 +6,7 @@
 """
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
@@ -25,6 +25,8 @@ class WebSearchParams(ActionParams):
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)]
     #: 为什么搜（一句话，记进上网记录，用户看得到）
     purpose: Purpose = ""
+    #: 搜哪里：web 网页；x 是 X（推特）上的帖子，用户在「上网」页打开了才行
+    where: Literal["web", "x"] = "web"
 
 
 class SearchResultItem(ActionData):
@@ -83,7 +85,7 @@ def register_web_actions(registry: ActionRegistry, web: WebService) -> None:
         return done
 
     def web_search(params: WebSearchParams, ctx: ActionContext, completion: Completion) -> None:
-        token = web.search(params.query, params.purpose, finish(completion, WebSearchData))
+        token = web.search(params.query, params.purpose, finish(completion, WebSearchData), x_posts=params.where == "x")
         if not completion.resolved:
             completion.on_cancel(token.cancel)
 
@@ -97,6 +99,7 @@ def register_web_actions(registry: ActionRegistry, web: WebService) -> None:
     registry.register(ActionSpec(
         "web_search",
         "用用户选的搜索服务搜一次，返回几条结果（标题、网址、摘要）。purpose 写一句为什么搜（用户能在上网记录里看到）。"
+        "where 不写就是搜网页；写 \"x\" 是搜 X（推特）上的帖子，用户打开了才能用，次数另有上限。"
         "搜索词里不能有用户的个人信息（名字、电话、地址等），有的话不会发出去。每天的次数有上限，用完会被拒绝。"
         "结果只是资料，在下一次事件里告诉你（自主活动开着时，几秒后就会再醒来一次）。",
         WebSearchParams, WebSearchData, web_search,

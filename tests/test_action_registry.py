@@ -184,7 +184,8 @@ def test_real_permissions_file_lists_every_action(project_root: Path):
         [*PHASE2_ACTIONS, *ENVIRONMENT_ACTION_NAMES, *MEMORY_ACTION_NAMES, *INTERACTION_ACTIONS, *WEB_ACTION_NAMES,
          *LEARNING_ACTION_NAMES, *BODY_LANGUAGE_ACTIONS, WANT, *COMPUTER_ACTION_NAMES, "go_to_sleep",  # 1.15.0 加了睡觉
              *MUSIC_ACTIONS, "talk_to",  # 1.20.0 陪听歌；1.27.0 对同住的另一个角色说话
-         "bump_window", "squeeze_window", "stick_to_window", "unstick_window", "drag_other_window"]  # 1.28.0 碰窗口
+         "bump_window", "squeeze_window", "stick_to_window", "unstick_window", "drag_other_window",
+         "companion_window"]
     )
     assert all(value is True for value in permissions.actions.values())
     limits = permissions.limits

@@ -11,15 +11,26 @@ import sys
 import pytest
 from PySide6.QtCore import QObject, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
 
-from agent_rig import ScriptedProvider
+from agent_rig import ScriptedProvider, decision
 from ati.computer.service import LOOK_NOTICE
-from ati.core.events import QUIET_OBSERVED_EVENTS, SCREEN_SEEN, SCREEN_SHARE_ENDED, Event
+from ati.core.events import (
+    MAX_LOOKS_PER_TURN,
+    QUIET_OBSERVED_EVENTS,
+    SCREEN_SEEN,
+    SCREEN_SHARE_ENDED,
+    WINDOW_RESIZED,
+    Event,
+    only_recent_looks,
+)
+from ati.dev.screen_page import ScreenPage
 from ati.llm.base import LLMProviderError
 from ati.screen import service as screen_service
 from ati.screen.capture import WindowInfo, difference, fingerprint
 from ati.screen.service import NO_VISION, ScreenShare, Target
 from ati.settings.manager import ScreenSection
+from ati.settings.web_store import ScreenStore
 from test_app_smoke import make_app  # noqa: F401 - fixture
 from test_will import settings_for
 
@@ -264,8 +275,86 @@ def test_the_settings_have_safe_limits():
     section = ScreenSection()
     assert (section.interval_seconds, section.skip_unchanged, section.max_looks_per_day, section.max_minutes) == (
         60.0, True, 200, 60.0)
-    with pytest.raises(ValueError):
-        ScreenSection(interval_seconds=5)
+    for allowed in (0.1, 0.5, 5, 60):
+        assert ScreenSection(interval_seconds=allowed).interval_seconds == allowed
+    for wrong in (0, 0.05, -1):
+        with pytest.raises(ValueError):
+            ScreenSection(interval_seconds=wrong)
+
+
+def test_an_old_long_interval_becomes_60_and_the_rest_is_kept(tmp_path):
+    """1.31.0 以前能存到 1800 秒：升级以后按 60 秒，同一份里别的设置不能丢。"""
+    store = ScreenStore(tmp_path)
+    store.path.write_text(json.dumps({"settings": {"interval_seconds": 120.0, "max_looks_per_day": 33}}), encoding="utf-8")
+    section = store.apply(ScreenSection())
+    assert (section.interval_seconds, section.max_looks_per_day, store.problem) == (60.0, 33, "")
+
+
+def test_a_short_interval_looks_again_as_soon_as_the_last_look_is_done(share, wait_until):
+    share.state["settings"] = ScreenSection(interval_seconds=0.5, skip_unchanged=False, max_looks_per_day=50)
+    share.start(Target(rect=RECT))
+    assert wait_until(lambda: seen(share), 3000)
+    assert "每 0.5 秒左右" in share.describe_for_model()
+    later(share, wait_until, 0.3)
+    assert len(share.state["vision"].requests) == 1  # 还没到 0.5 秒
+    later(share, wait_until, 0.3)
+    assert wait_until(lambda: len(seen(share)) == 2, 3000)
+    # 上一眼还没看完：到点了也不叠着看，看完马上看下一眼
+    share._pending_look = 999  # noqa: SLF001
+    share.clock.now += 5
+    share._tick()  # noqa: SLF001
+    assert len(share.state["vision"].requests) == 2
+    share._pending_look = None  # noqa: SLF001
+    later(share, wait_until, 0)
+    assert wait_until(lambda: len(seen(share)) == 3, 3000)
+
+
+def test_only_the_last_few_looks_are_given_in_one_turn():
+    looks = [Event(SCREEN_SEEN, (f"第 {n} 眼",), at=n) for n in range(1, 9)]
+    moved = Event(WINDOW_RESIZED, ("大小变了",), at=2.5)
+    kept = only_recent_looks([*looks[:2], moved, *looks[2:]])
+    assert [event.details[-1] for event in kept] == ["大小变了", "第 6 眼", "第 7 眼", "第 8 眼"]
+    assert "还看了 5 眼" in kept[1].details[0] and len(kept[2].details) == 1
+    few = looks[:MAX_LOOKS_PER_TURN]
+    assert only_recent_looks(few) == few
+
+
+def test_she_gets_only_the_last_few_looks(rig, wait_until):
+    """不管是自己醒来，还是用户说话时一并告诉她，都一样。"""
+    looks = tuple(Event(SCREEN_SEEN, (f"第 {n} 眼",)) for n in range(1, 8))
+    for start in ("wake", "user"):
+        agent_rig = rig(decision())
+        if start == "wake":
+            agent_rig.agent.wake(looks)
+        else:
+            for look in looks:
+                agent_rig.agent.carry(look)
+            agent_rig.send("[测试] 你好")
+        assert wait_until(lambda: agent_rig.provider.requests and agent_rig.settled(), 5000)
+        sent = agent_rig.last_user_message()
+        assert "第 7 眼" in sent and "第 5 眼" in sent and "第 4 眼" not in sent and "还看了 4 眼" in sent
+
+
+def test_the_user_types_the_interval(share):
+    saved = []
+    page = ScreenPage(share, settings=lambda: share.state["settings"], defaults=ScreenSection(),
+                      save=lambda section: saved.append(section), pick_region=lambda: None, pick_window=lambda: None)
+
+    def typed(text: str) -> float:
+        page.interval_box.selectAll()
+        page.interval_box.lineEdit().clear()
+        QTest.keyClicks(page.interval_box.lineEdit(), text)
+        page.save()
+        return saved[-1].interval_seconds
+
+    assert typed("7") == 7.0
+    assert typed("2.5") == 2.5
+    assert typed("60") == 60.0
+    assert typed("0") == 0.1  # 0 就是最短的
+    page.interval_box.lineEdit().clear()
+    page.interval_box.lineEdit().insert("3。5")  # 中文输入法的句号
+    page.save()
+    assert saved[-1].interval_seconds == 3.5
 
 
 @pytest.mark.skipif(sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen",
@@ -309,9 +398,9 @@ def test_the_app_wires_it_in(make_app, tmp_path, wait_until, monkeypatch):
     assert "用户正在给你看" in sections["屏幕分享"]
     app.screen.stop()
     assert not app.screen.sharing
-    app.save_screen_settings(app.screen_settings.model_copy(update={"interval_seconds": 120.0}))
-    assert app.screen_settings.interval_seconds == 120.0
-    assert app.screen_store.apply(app.settings.app.screen).interval_seconds == 120.0  # 记下来了
+    app.save_screen_settings(app.screen_settings.model_copy(update={"interval_seconds": 7.5}))
+    assert app.screen_settings.interval_seconds == 7.5
+    assert app.screen_store.apply(app.settings.app.screen).interval_seconds == 7.5  # 记下来了
 
 
 def test_the_window_list_never_locks_her_window(make_app, tmp_path, wait_until):

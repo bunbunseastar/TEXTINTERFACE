@@ -166,7 +166,7 @@ class TerminalWindow(QWidget):
         self.whisper.setObjectName("whisper")
         self.whisper.setText("悄")
         self.whisper.setCheckable(True)
-        self.whisper.setToolTip("悄悄话：开着时你说的话只有这个窗口里的她听得到，另一个不知道")
+        self.whisper.setToolTip("悄悄话：开着时你说的话、她在这个窗口里说的话，只有你们两个知道，另一个听不到")
         self.whisper.setCursor(Qt.CursorShape.PointingHandCursor)
         self.whisper.hide()
         self.whisper.toggled.connect(self._on_whisper_toggled)

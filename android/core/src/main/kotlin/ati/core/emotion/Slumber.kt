@@ -309,6 +309,30 @@ class Slumber(
     // ---- 睡 ----
 
     /** 她说去睡了。返回 (真的睡多少分钟, 打算睡到什么时候, 她写的时间有没有被改)。 */
+    var transition: ((Double, Boolean) -> Unit)? = null
+
+    fun follow(from: Double, to: Double) {
+        if (to <= clock()) {
+            if (!asleep) return
+            if (held.isNotEmpty()) {
+                wake("linked")
+                return
+            }
+            timer?.cancel()
+            timer = null
+            since = null
+            until = null
+        } else {
+            since = from
+            until = to
+            startTimer()
+        }
+        disturbed.clear()
+        noticed = false
+        save()
+        changed()
+    }
+
     fun fallAsleep(minutes: Double? = null): Triple<Int, Double, Boolean> {
         val current = settings()
         emotion.settle() // 睡之前的这段时间按醒着算好
@@ -318,6 +342,7 @@ class Slumber(
         val clamped = minutes != null && abs(real - minutes) >= 1.0
         since = now
         until = now + real * 60.0
+        transition?.invoke(now, true)
         held.clear()
         disturbed.clear()
         noticed = false
@@ -407,6 +432,7 @@ class Slumber(
         held.clear()
         disturbed.clear()
         lastWake = now to early
+        if (reason != "linked") transition?.invoke(if (reason == WAKE_NATURAL) to else now, reason != WAKE_NATURAL)
         save()
         emotion.onWoke(early, slept)
         val after = emotion.current(now)
@@ -430,6 +456,7 @@ class Slumber(
         when (reason) {
             WAKE_DISTURBED -> lines.add("你是被弄醒的：用户$how。$plan")
             WAKE_BY_USER -> lines.add("用户点了「叫醒她」，把你叫醒了。$plan")
+            "linked" -> lines.add("你已在电脑上醒来，这是手机上等你看的留言。")
             else -> lines.add("到了你打算睡到的时间，自己醒了。")
         }
         if (how.isNotEmpty() && reason != WAKE_DISTURBED) lines.add("睡着的时候用户$how，那时没有把你弄醒。")

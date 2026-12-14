@@ -102,6 +102,7 @@ internal fun contextBuilderFor(
     consolidates: () -> Boolean = { false },
     /** 「你现在的状态」（情绪服务给的）。开放了「感受自己的情绪」才会附上。 */
     emotionStatus: (() -> String)? = null,
+    desktop: () -> ati.core.link.Archive? = { null },
 ): ContextBuilder {
     // persona.toml 里没写名字时，提示词里就叫「她」
     val naming = character.naming(fallbackName = "她")
@@ -117,7 +118,9 @@ internal fun contextBuilderFor(
         autonomyStatus = autonomyStatus,
         emotionStatus = emotionStatus,
         memory = if (memory == null) null else { current, history ->
-            memory.service?.contextSections(topicOf(current, history), history.size) ?: emptyList()
+            val topic = topicOf(current, history)
+            memory.service?.contextSections(topic, history.size).orEmpty()
         },
+        desktop = { current, history -> desktop()?.handoff(topicOf(current, history)) },
     )
 }

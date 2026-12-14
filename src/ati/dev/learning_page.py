@@ -189,8 +189,20 @@ class LearningPage(QWidget):
         layout.addWidget(splitter, 1)
 
         self.load_settings(settings())
-        worker.changed.connect(self.refresh)
+        worker.changed.connect(self._refresh_if_shown)
         self.refresh()
+
+    def _refresh_if_shown(self) -> None:
+        """学习有了进展：这一页看得见才重填，藏着时等切过来再填。"""
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        super().showEvent(event)
+        if self._stale:
+            self.refresh()
 
     @staticmethod
     def _table_style(table: QTableWidget, *, stretch: int) -> None:
@@ -298,6 +310,7 @@ class LearningPage(QWidget):
     # ---- 显示 ----
 
     def refresh(self) -> None:
+        self._stale = False
         try:
             self._refresh()
         except (sqlite3.Error, AssertionError):

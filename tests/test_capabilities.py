@@ -31,6 +31,7 @@ from ati.computer.actions import COMPUTER_ACTION_NAMES
 from ati.emotion.slumber import GO_TO_SLEEP
 from ati.music.service import MUSIC_ACTIONS
 from ati.housemate import TALK_TO
+from ati.visits import COMPANION_WINDOW
 from ati.window_touch import DRAG_OTHER_WINDOW, TOUCH_ACTIONS
 
 
@@ -38,12 +39,21 @@ def test_levels_cover_every_action_exactly_once():
     every_action = (
         set(ACTION_NAMES) | set(ENVIRONMENT_ACTION_NAMES) | set(MEMORY_ACTION_NAMES) | set(INTERACTION_ACTIONS)
         | set(WEB_ACTION_NAMES) | set(LEARNING_ACTION_NAMES) | set(BODY_LANGUAGE_ACTIONS) | {WANT}
-        | set(COMPUTER_ACTION_NAMES) | set(MUSIC_ACTIONS) | {TALK_TO} | set(TOUCH_ACTIONS)
+        | set(COMPUTER_ACTION_NAMES) | set(MUSIC_ACTIONS) | {TALK_TO, COMPANION_WINDOW} | set(TOUCH_ACTIONS)
     )
     assert len(ALL_CAPABILITIES) == len(set(ALL_CAPABILITIES))
     assert set(ALL_CAPABILITIES) == every_action | {SCHEDULE_WAKE, FEEL_EMOTION, GO_TO_SLEEP}
     assert set(CAPABILITY_NAMES) == set(ALL_CAPABILITIES)
     assert [level.key for level in LEVELS] == ["L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"]
+
+
+def test_upgrading_allows_visits_but_not_dragging_and_honours_revocation(tmp_path):
+    old = [name for name in capabilities_up_to("L5") if name != COMPANION_WINDOW]
+    (tmp_path / FILENAME).write_text(json.dumps({"granted": old, "seen": old}), encoding="utf-8")
+    manager = CapabilityManager(tmp_path)
+    assert manager.is_granted(COMPANION_WINDOW) and not manager.is_granted(DRAG_OTHER_WINDOW)
+    manager.set_granted(COMPANION_WINDOW, False)
+    assert not CapabilityManager(tmp_path).is_granted(COMPANION_WINDOW)
 
 
 def test_levels_follow_the_users_order():

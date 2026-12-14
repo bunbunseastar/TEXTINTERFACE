@@ -38,7 +38,7 @@ from ati.llm.base import LLMProviderError
 from ati.settings.manager import WebSection
 from ati.settings.secrets import SecretError, mask_secret
 from ati.web.privacy import clean_words
-from ati.web.search import SERVICES, search, service_named
+from ati.web.search import GROK, SERVICES, search, service_named
 from ati.web.urls import normalize_site
 
 log = logging.getLogger("ati.dev")
@@ -52,6 +52,11 @@ TEST_QUERY = "今天的天气"
 KIND_TEXT = {"search": "搜索", "read": "读网页"}
 STATUS_TEXT = {"ok": "成功", "blocked": "拦下了", "declined": "你没同意", "failed": "没成", "budget": "次数用完"}
 LOG_ROWS = 200
+X_NOTE = (
+    "用 Grok 搜，和上面选哪家没有关系：网页可以照旧用便宜的那家，只有她说要搜 X 时才用这里。密钥就是「Grok 搜索」的那一个，在 console.x.ai 申请。"
+    "官方价格：每取回一千条帖子 5 美元，Grok 读写的字数另外算；一次取回多少条由 Grok 决定，所以单独限了次数。"
+    "帖子是陌生人写的，她会被告知只是资料、不一定是真的。"
+)
 
 
 def _lines(text: str) -> list[str]:
@@ -75,8 +80,8 @@ def format_entry(row: dict[str, Any]) -> str:
 
 
 class WebPage(QWidget):
-    #: 内部：「测试」在后台做完了 (说明文字)
-    _tested = Signal(str)
+    #: 内部：「测试」在后台做完了 (是不是搜 X, 说明文字)
+    _tested = Signal(bool, str)
 
     def __init__(
         self,
@@ -134,6 +139,41 @@ class WebPage(QWidget):
         form.addRow("", test_row)
         layout.addWidget(service_group)
         self.service_box.currentIndexChanged.connect(self._on_service_changed)
+
+        # ---- X 上的帖子（Grok，1.30.0）----
+        x_group = QGroupBox("X（推特）上的帖子")
+        x_form = QFormLayout(x_group)
+        self.x_box = QCheckBox("让她也能搜 X 上的帖子")
+        x_form.addRow("", self.x_box)
+        x_note = QLabel(X_NOTE)
+        x_note.setWordWrap(True)
+        x_form.addRow("", x_note)
+        self.x_searches_box = QSpinBox()
+        self.x_searches_box.setRange(0, 100)
+        self.x_searches_box.setSuffix(" 次")
+        self.x_searches_box.setToolTip("也算进「每天最多搜索」里")
+        x_form.addRow("每天最多搜 X", self.x_searches_box)
+        x_key_row = QHBoxLayout()
+        self.x_key_edit = QLineEdit()
+        self.x_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.x_key_edit.setPlaceholderText("粘贴 xAI 的密钥，点「保存密钥」")
+        self.save_x_key_button = QPushButton("保存密钥")
+        self.save_x_key_button.setEnabled(hasattr(secrets, "set"))
+        self.save_x_key_button.clicked.connect(self.save_x_key)
+        x_key_row.addWidget(self.x_key_edit, 1)
+        x_key_row.addWidget(self.save_x_key_button)
+        x_form.addRow("密钥", x_key_row)
+        self.x_key_state = QLabel()
+        x_form.addRow("", self.x_key_state)
+        x_test_row = QHBoxLayout()
+        self.x_test_button = QPushButton("测试（真的搜一次 X）")
+        self.x_test_button.clicked.connect(self.test_x)
+        self.x_test_result = QLabel()
+        self.x_test_result.setWordWrap(True)
+        x_test_row.addWidget(self.x_test_button)
+        x_test_row.addWidget(self.x_test_result, 1)
+        x_form.addRow("", x_test_row)
+        layout.addWidget(x_group)
 
         # ---- 次数和确认 ----
         limits_group = QGroupBox("次数")
@@ -248,6 +288,8 @@ class WebPage(QWidget):
         self.reads_box.setValue(section.max_reads_per_day)
         self.results_box.setValue(section.max_results)
         self.confirm_box.setChecked(section.confirm_before_search)
+        self.x_box.setChecked(section.search_x_posts)
+        self.x_searches_box.setValue(section.max_x_searches_per_day)
         self.allow_edit.setPlainText("\n".join(section.allow_sites))
         self.deny_edit.setPlainText("\n".join(section.deny_sites))
         self.private_edit.setPlainText("\n".join(section.private_words))
@@ -268,7 +310,7 @@ class WebPage(QWidget):
         if service is None:
             self.service_note.setText("选一家搜索服务她才能搜索。不选也可以：她还能读你或她自己知道的网址。")
             self.url_edit.setPlaceholderText("")
-            self.key_state.clear()
+            self._refresh_key_state()
             return
         self.service_note.setText(service.note)
         self.url_edit.setPlaceholderText(
@@ -276,16 +318,17 @@ class WebPage(QWidget):
         )
         self._refresh_key_state()
 
+    def _key_text(self, name: str) -> str:
+        key = self._secrets(name)
+        return f"已有密钥 {mask_secret(key)}（变量名 {name}）" if key else f"还没有密钥（变量名 {name}）"
+
     def _refresh_key_state(self) -> None:
+        self.x_key_state.setText(self._key_text(GROK.key_env))
         service = self.current_service()
         if service is None or not service.key_env:
             self.key_state.setText("这家不需要密钥。" if service is not None else "")
             return
-        key = self._secrets(service.key_env)
-        self.key_state.setText(
-            f"已有密钥 {mask_secret(key)}（变量名 {service.key_env}）" if key
-            else f"还没有密钥（变量名 {service.key_env}）"
-        )
+        self.key_state.setText(self._key_text(service.key_env))
 
     def collect(self) -> WebSection:
         """表单现在的内容。不合法时报 ValueError（说明给人看）。"""
@@ -296,6 +339,8 @@ class WebPage(QWidget):
             raise ValueError(f"「{service.label}」要填地址")
         if url and not url.lower().startswith(("http://", "https://")):
             raise ValueError("地址要以 http:// 或 https:// 开头")
+        if self.x_box.isChecked() and not self._secrets(GROK.key_env):
+            raise ValueError("要让她搜 X 上的帖子，先填 xAI 的密钥")
         sites = lambda edit: [site for site in map(normalize_site, _lines(edit.toPlainText())) if site]  # noqa: E731
         try:
             return WebSection.model_validate({
@@ -306,6 +351,8 @@ class WebPage(QWidget):
                 "max_reads_per_day": self.reads_box.value(),
                 "max_results": self.results_box.value(),
                 "confirm_before_search": self.confirm_box.isChecked(),
+                "search_x_posts": self.x_box.isChecked(),
+                "max_x_searches_per_day": self.x_searches_box.value(),
                 "allow_sites": sites(self.allow_edit),
                 "deny_sites": sites(self.deny_edit),
                 "private_words": list(clean_words(_lines(self.private_edit.toPlainText()))),
@@ -337,37 +384,55 @@ class WebPage(QWidget):
     @Slot()
     def save_key(self) -> bool:
         service = self.current_service()
-        if service is None or not service.key_env or not hasattr(self._secrets, "set"):
+        if service is None or not service.key_env:
+            return False
+        return self._store_key(service.key_env, self.key_edit, self.key_state)
+
+    @Slot()
+    def save_x_key(self) -> bool:
+        return self._store_key(GROK.key_env, self.x_key_edit, self.x_key_state)
+
+    def _store_key(self, name: str, edit: QLineEdit, state: QLabel) -> bool:
+        if not hasattr(self._secrets, "set"):
             return False
         try:
-            self._secrets.set(service.key_env, self.key_edit.text())
+            self._secrets.set(name, edit.text())
         except SecretError as exc:
-            self.key_state.setText(f"没有保存：{exc}")
+            state.setText(f"没有保存：{exc}")
             return False
-        self.key_edit.clear()
-        self._fill_services(service.key)
+        edit.clear()
+        self._fill_services(self.service_box.currentData() or "")
         self._refresh_key_state()
-        log.info("用户在「上网」页保存了 %s", service.key_env)
+        log.info("用户在「上网」页保存了 %s", name)
         return True
 
     # ---- 测试 ----
 
     @Slot()
     def test_service(self) -> bool:
-        service = self.current_service()
+        return self._start_test(self.current_service(), self.url_edit.text().strip(), x_posts=False)
+
+    @Slot()
+    def test_x(self) -> bool:
+        # 「地址」填的是上面选的那家的；那家不是 Grok 时用 Grok 的默认地址（和她真的去搜时一样）
+        url = self.url_edit.text().strip() if self.current_service() is GROK else ""
+        return self._start_test(GROK, url, x_posts=True)
+
+    def _start_test(self, service, url: str, *, x_posts: bool) -> bool:
         if service is None or self._testing:
             return False
-        url = self.url_edit.text().strip()
         key = self._secrets(service.key_env) if service.key_env else None
         current = self._settings()
         self._testing = True
         self.test_button.setEnabled(False)
-        self.test_result.setText("正在搜……")
+        self.x_test_button.setEnabled(False)
+        slow = "（Grok 慢一些，可能要一两分钟）" if service is GROK else ""
+        (self.x_test_result if x_posts else self.test_result).setText(f"正在搜……{slow}")
 
         def run() -> None:
             try:
                 hits = search(service, TEST_QUERY, key=key, count=3, base_url=url, timeout=current.timeout_seconds,
-                              use_system_proxy=current.use_system_proxy)
+                              use_system_proxy=current.use_system_proxy, grok_model=current.grok_model, x_posts=x_posts)
             except LLMProviderError as exc:
                 text = f"没有成功：{exc}"
             except Exception as exc:  # noqa: BLE001 - 结果一定要交回界面
@@ -376,17 +441,18 @@ class WebPage(QWidget):
             else:
                 text = f"能用：搜「{TEST_QUERY}」拿到 {len(hits)} 条" + (f"，第一条：{hits[0].title}" if hits else "")
             try:
-                self._tested.emit(text)
+                self._tested.emit(x_posts, text)
             except RuntimeError:
                 pass  # 窗口已经关了
 
         threading.Thread(target=run, name="ati-web-test", daemon=True).start()
         return True
 
-    @Slot(str)
-    def _on_tested(self, text: str) -> None:
+    @Slot(bool, str)
+    def _on_tested(self, x_posts: bool, text: str) -> None:
         self._testing = False
-        self.test_result.setText(text)
+        (self.x_test_result if x_posts else self.test_result).setText(text)
+        self.x_test_button.setEnabled(True)
         self.test_button.setEnabled(self.current_service() is not None)
 
     # ---- 上网记录 ----

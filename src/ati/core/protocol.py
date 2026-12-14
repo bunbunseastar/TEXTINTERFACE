@@ -16,6 +16,7 @@ JSON 之外的内容（例如模型写在前后的说明、思考过程）一律
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 from typing import Any, Literal
@@ -57,6 +58,16 @@ class Feeling(BaseModel):
     why: str = Field(default="", max_length=MAX_FEELING_WHY)
 
 
+class BondChange(BaseModel):
+    """一次直接相处带来的主观变化。对象由程序绑定，不能指定人设 ID。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, str_strip_whitespace=True)
+    target: Literal["user", "other"]
+    closeness: int = Field(ge=-3, le=3)
+    trust: int = Field(ge=-3, le=3)
+    why: str = Field(min_length=1, max_length=100)
+
+
 class ModelDecision(BaseModel):
     """模型的一次决定。"""
 
@@ -66,12 +77,14 @@ class ModelDecision(BaseModel):
     actions: list[Any] = Field(max_length=HARD_MAX_ACTIONS_PER_DECISION)
     next_wake_seconds: float | None = Field(default=None, ge=0.0, le=MAX_NEXT_WAKE_SECONDS)
     feeling: Feeling | None = None
+    bond: BondChange | None = None
 
     @property
     def is_silent(self) -> bool:
         return not self.actions
 
     def to_json(self) -> str:
+        # 给对话历史重放用。关系只看已接纳、可被用户纠正的记录，不重放模型原来的提议。
         data: dict[str, Any] = {"actions": self.actions}
         if self.next_wake_seconds is not None:
             data["next_wake_seconds"] = self.next_wake_seconds
@@ -171,7 +184,13 @@ def _feeling_schema() -> dict[str, Any]:
     }
 
 
-def decision_schema(action_names: list[str], *, feeling: bool = False) -> dict[str, Any]:
+def _bond_property(enabled: bool) -> dict[str, Any]:
+    if not enabled:
+        return {}
+    return {"bond": {"anyOf": [_strict_node(BondChange.model_json_schema()), {"type": "null"}]}}
+
+
+def decision_schema(action_names: list[str], *, feeling: bool = False, bond: bool = False) -> dict[str, Any]:
     """模型输出的 JSON Schema，交给支持结构化输出的后端使用。
 
     只约束外层结构和动作名称；每个动作的参数由程序在收到之后校验。
@@ -193,6 +212,7 @@ def decision_schema(action_names: list[str], *, feeling: bool = False) -> dict[s
             },
             "next_wake_seconds": {"type": ["number", "null"]},
             **({"feeling": {"anyOf": [_feeling_schema(), {"type": "null"}]}} if feeling else {}),
+            **_bond_property(bond),
         },
         "required": ["actions"],
     }
@@ -227,7 +247,7 @@ def _strict_node(schema: Any) -> dict[str, Any]:
 
 
 def strict_decision_schema(
-    registry: ActionRegistry, action_names: list[str], *, feeling: bool = False
+    registry: ActionRegistry, action_names: list[str], *, feeling: bool = False, bond: bool = False
 ) -> dict[str, Any] | None:
     """decision_schema 的「严格」写法，交给只接受这种写法的后端（例如 Claude 的结构化输出）。
 
@@ -265,6 +285,7 @@ def strict_decision_schema(
             "actions": {"type": "array", "items": {"anyOf": variants}},
             "next_wake_seconds": {"anyOf": [{"type": "number"}, {"type": "null"}]},
             **({"feeling": {"anyOf": [_feeling_schema(), {"type": "null"}]}} if feeling else {}),
+            **_bond_property(bond),
         },
         "required": ["actions"],
         "additionalProperties": False,
@@ -305,6 +326,14 @@ def _describe_param(name: str, schema: dict[str, Any], required: bool) -> str:
     return f"{name}（{'，'.join(parts)}）"
 
 
+@functools.cache
+def _describe_params(model: type[BaseModel]) -> str:
+    """一种动作的参数说明。参数模型是写死在代码里的，算一次就够（1.32.0：以前每次请求都把所有动作重算一遍）。"""
+    schema = model.model_json_schema()
+    required = set(schema.get("required", []))
+    return "；".join(_describe_param(name, prop, name in required) for name, prop in schema.get("properties", {}).items())
+
+
 def describe_actions(registry: ActionRegistry, enabled: list[str]) -> str:
     """把当前允许使用的动作整理成一段给模型看的说明（每个动作一行）。"""
     allowed = set(enabled)
@@ -312,11 +341,5 @@ def describe_actions(registry: ActionRegistry, enabled: list[str]) -> str:
     for spec in registry:
         if spec.name not in allowed:
             continue
-        schema = spec.params_model.model_json_schema()
-        properties = schema.get("properties", {})
-        required = set(schema.get("required", []))
-        params = "；".join(
-            _describe_param(name, prop, name in required) for name, prop in properties.items()
-        )
-        lines.append(f"- {spec.name}：{spec.description} 参数：{params or '无'}")
+        lines.append(f"- {spec.name}：{spec.description} 参数：{_describe_params(spec.params_model) or '无'}")
     return "\n".join(lines)

@@ -133,7 +133,8 @@ class HousemateBox(QGroupBox):
 
     def refresh(self) -> None:
         pair = self._pair()
-        self.setVisible(pair is not None)
+        if pair is None or self.parentWidget() is not None:  # 还没有父窗口时不能 setVisible(True)：Windows 会给它单独弹一个小窗口，闪一下（1.32.0）
+            self.setVisible(pair is not None)
         settings = self._room.settings
         self.rounds_per_chat.setValue(settings.rounds_per_chat)
         self.rounds_per_day.setValue(settings.rounds_per_day)

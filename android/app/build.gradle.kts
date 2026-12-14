@@ -16,11 +16,11 @@ fun versionCodeOf(text: String): Int {
 }
 
 // 正式版用哪把钥匙签名：写在 local.properties（只属于这台电脑、不进 Git）里，钥匙文件本身也不进 Git：
-//     ati.signing.storeFile=D\:/dev/keys/ati-signing.keystore
+//     ati.signing.storeFile=/path/to/signing.keystore
 //     ati.signing.storePassword=…
 //     ati.signing.keyAlias=…
 //     ati.signing.keyPassword=…
-// 用户 2026-12-09 定的：沿用以前给调试版签名的那把钥匙（这样手机上能直接盖着装，数据不丢），复制一份放在 D:\dev\keys。
+// 正式版更新必须沿用原有的签名，私钥须妥善保管。
 // 钥匙丢了，以后的版本就不能盖着装了：要备份 → 卸载 → 装新的 → 恢复。
 val localProperties = Properties().apply {
     val file = rootProject.file("local.properties")

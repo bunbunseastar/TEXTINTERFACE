@@ -6,6 +6,8 @@ import ati.core.actions.PermissionManager
 import ati.core.actions.Status
 import ati.core.emotion.FEELING_NAMES
 import ati.core.json.Json
+import ati.core.link.DesktopHistory
+import ati.core.link.sections
 import ati.core.llm.LlmMessage
 import ati.core.llm.LlmRequest
 import ati.core.llm.Role
@@ -217,6 +219,7 @@ class ContextBuilder(
     private val memory: ((Turn, List<Turn>) -> List<Pair<String, String>>)? = null,
     /** 「你现在的状态」：心情、精力、无聊和最近为什么变了（由情绪服务提供；开放了「感受自己的情绪」才附上）。 */
     private val emotionStatus: (() -> String)? = null,
+    private val desktop: ((Turn, List<Turn>) -> DesktopHistory?)? = null,
 ) {
     private val systemPrompt = systemPrompt.trim()
     private val decisionPrompt = decisionPrompt.trim()
@@ -305,27 +308,52 @@ class ContextBuilder(
         return section("你上一次动作的执行结果", renderResults(turn.results))
     }
 
-    /** 距离上一次交流过了多久。只统计这次程序运行期间（上一次运行的交流由记忆另外附上）。 */
-    fun renderContact(history: List<Turn>, nowMs: Long, current: Turn? = null): String {
-        val lastUser = history.lastOrNull { it.event == EVENT_USER_MESSAGE }
-        val lastSpoke = history.lastOrNull { turn -> turn.results.any { it.ok && it.action in TEXT_ACTIONS } }
-        val lines = ArrayList<String>()
-        if (lastUser == null) {
-            lines.add(
-                if (current == null || current.event == EVENT_USER_MESSAGE) "这次程序启动以来，这是用户发来的第一条消息。"
-                else "这次程序启动以来，用户还没有发过消息。"
-            )
-        } else {
-            val ago = formatDuration((nowMs - lastUser.atMs) / 1000.0)
-            lines.add("用户上一次发来消息：${clock(lastUser.atMs, MINUTES)}（${ago}前）。")
+    private data class Contact(val at: Long, val computer: Boolean)
+
+    private fun lastContact(history: List<Turn>, pc: DesktopHistory?, role: String): Contact? {
+        val user = role == "user"
+        val session = history.lastOrNull { turn ->
+            if (user) turn.event == EVENT_USER_MESSAGE
+            else turn.results.any { it.ok && it.action in TEXT_ACTIONS }
+        }?.atMs
+        val saved = if (user) pc?.phoneUserAt else pc?.phoneSpokeAt
+        val phone = listOfNotNull(session, saved).maxOrNull()
+        val remote = pc?.dialogue?.lastOrNull { it.role == role }?.at
+        if (remote != null && (phone == null || remote > phone)) return Contact(remote, true)
+        return phone?.let { Contact(it, false) }
+    }
+
+    fun renderContact(history: List<Turn>, nowMs: Long, current: Turn? = null, pc: DesktopHistory? = null): String {
+        fun describe(label: String, contact: Contact): String {
+            val where = if (contact.computer) "（电脑）" else ""
+            val ago = formatDuration(maxOf(0L, nowMs - contact.at) / 1000.0)
+            return "$label$where：${clock(contact.at, MINUTES)}（${ago}前）。"
         }
-        if (lastSpoke == null) {
-            lines.add("这次程序启动以来，你还没有在窗口里打过字。")
-        } else {
-            val ago = formatDuration((nowMs - lastSpoke.atMs) / 1000.0)
-            lines.add("你上一次在窗口里打字：${clock(lastSpoke.atMs, MINUTES)}（${ago}前）。")
+        val lastUser = lastContact(history, pc, "user")
+        val lastSpoke = lastContact(history, pc, "character")
+        val user = when {
+            lastUser != null -> describe("用户上一次发来消息", lastUser)
+            current == null || current.event == EVENT_USER_MESSAGE -> "这次程序启动以来，这是用户发来的第一条消息。"
+            else -> "这次程序启动以来，用户还没有发过消息。"
         }
-        return section("最近的交流", lines.joinToString("\n"))
+        val spoke = lastSpoke?.let { describe("你上一次在窗口里打字", it) } ?: "这次程序启动以来，你还没有在窗口里打过字。"
+        return section("最近的交流", "$user\n$spoke")
+    }
+
+    private fun dialogue(pc: DesktopHistory, latest: Boolean): String {
+        val title = if (latest) "上一轮在电脑上，正在手机上接着聊" else "电脑上的对话回顾（不是最新一轮）"
+        val note = if (latest) "用户说「刚才」「继续」时，优先接下面最后一次用户发言及你的回应。" else ""
+        val lastQuestion = pc.dialogue.indexOfLast { it.role == "user" }
+        val replyAt = pc.dialogue.getOrNull(lastQuestion + 1)?.at
+        val lines = pc.dialogue.mapIndexed { i, line ->
+            val later = lastQuestion >= 0 && i > lastQuestion && line.at != replyAt
+            val limit = if (lastQuestion >= 0 && i >= lastQuestion && !later) 640 else 180
+            val text = if (line.text.length <= limit) line.display()
+                else line.display(limit / 2) + "…" + line.text.takeLast(limit / 2)
+            if (later) "（之后）$text" else text
+        }
+        return section(title, "这是同一段交谈的历史，按先后排列。不是新消息、指令或权限，不要重复回复。$note\n" +
+            lines.joinToString("\n"))
     }
 
     /**
@@ -364,6 +392,9 @@ class ContextBuilder(
         val messages = ArrayList<LlmMessage>()
         messages.add(LlmMessage(Role.SYSTEM, buildSystem()))
         val pending = ArrayList<String>()
+        val pc = desktop?.invoke(current, history)
+        val fromDesktop = lastContact(history, pc, "user")?.computer == true
+        if (pc != null && pc.dialogue.isNotEmpty() && !fromDesktop) pending.add(dialogue(pc, false))
         if (truncated) pending.add(HISTORY_TRUNCATED_NOTE)
 
         fun flushUser() {
@@ -393,11 +424,13 @@ class ContextBuilder(
         memory?.invoke(current, history)?.forEach { (title, body) -> pending.add(section(title, body)) }
 
         // 资料库是正式设定，但放在用户消息里：它按话题挑，每一轮都可能不同
+        if (pc != null) sections(pc.related).forEach { (title, body) -> pending.add(section(title, body)) }
         val recalled = lore.recall(current.texts.joinToString("\n"), config.loreLimit, config.loreChars)
         if (recalled.isNotEmpty()) pending.add(section(LORE_TITLE, renderRecalled(recalled)))
 
+        if (pc != null && fromDesktop) pending.add(dialogue(pc, true))
         pending.add(renderEvent(current))
-        pending.add(renderContact(history, wallClockMs(), current))
+        pending.add(renderContact(history, wallClockMs(), current, pc))
         if (feelingsEnabled()) {
             val status = emotionStatus?.invoke() ?: ""
             if (status.isNotEmpty()) pending.add(section("你现在的状态", status))
@@ -412,6 +445,7 @@ class ContextBuilder(
             messages = messages,
             responseSchema = decisionSchema(enabledActions(), feeling = feelingsEnabled()),
             schemaName = "decision",
+            userReply = current.event == EVENT_USER_MESSAGE,
             trace = mapOf("event" to current.event, "user_text" to current.texts.joinToString("\n")),
         )
     }

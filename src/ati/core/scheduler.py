@@ -184,6 +184,7 @@ class Scheduler(QObject):
         #: 「安排下次醒来的时间」这项能力有没有开放（没有时不采用 next_wake_seconds）
         self._can_schedule = can_schedule
         self.asleep = asleep
+        self.link_gate = lambda: None
         self._body = body
         self._settings = settings
         self._base_settings = base_settings or settings
@@ -257,7 +258,12 @@ class Scheduler(QObject):
             return BLOCK_BUDGET
         if not ignore_hidden and self._body.window_controller.state().hidden_by_user:
             return BLOCK_HIDDEN
-        return None
+        return self.link_gate()
+
+    def follow_wake(self, at: float) -> None:
+        if not self._closed and not self._body.is_paused and self.settings.enabled and at > self._now():
+            if not self._timer.isActive() or abs((self._next_wake_at or 0) - at) > 1:
+                self._schedule(at - self._now(), "接续手机上安排的唤醒。")
 
     def status(self) -> AutonomyStatus:
         blocked = self.blocked_reason()
@@ -586,6 +592,9 @@ class Scheduler(QObject):
         self.status_changed.emit()
 
     def _on_blocked(self, reason: str) -> None:
+        if reason == self.link_gate():
+            self._schedule(15, "等待手机的自主活动，断开后接续。")
+            return
         self._log.info("到了唤醒时间，但没有唤醒：%s", reason)
         self._stop_timer()
         if reason == BLOCK_BUDGET:

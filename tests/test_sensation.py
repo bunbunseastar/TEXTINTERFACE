@@ -357,7 +357,7 @@ def test_fast_release_glides_and_is_not_a_user_move(make_app, tmp_path, wait_unt
 
 
 def test_flinging_again_right_after_a_glide_glides_again(make_app, tmp_path, wait_until):
-    """1.14.2，用户：「连续甩动的时候第二次会卡住不滑动了，多次连续甩的时候也要保持每一次都能滑动。」"""
+    """1.14.2，连续甩动也能滑行"""
     import time as _time
 
     app = make_app(make_settings(tmp_path))
@@ -430,7 +430,7 @@ def test_mid_drag_is_not_for_resizing(make_app, tmp_path):
 
 
 def test_glow_sits_where_it_was_pressed():
-    """1.14.2，用户：「窗口里不管点那个地方都是中心积聚压力，应该点哪里就积在哪里。」"""
+    """1.14.2，压力在按下的位置累积"""
     clock = Clock()
     feel = feel_at(clock)
     feel.press("text", at=(0.1, 0.2), place="左上角那块")

@@ -72,6 +72,7 @@ class MemoryService(
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     /** 这次运行里已经提前登记过事件的轮：轮的编号 → 事件编号 */
+    var otherBody: ((String, Int) -> List<Map<String, String>>)? = null
     private val eventIds = HashMap<Int, Long>()
 
     // ---- 时间的写法 ----
@@ -176,7 +177,7 @@ class MemoryService(
             },
             "messages" to messages.map { row ->
                 linkedMapOf("time" to dateTime(row.doubleOrNull("at")), "role" to row.string("role"), "text" to row.string("text"))
-            },
+            } + otherBody?.invoke(query, limit).orEmpty(),
             "tasks" to tasks.map { row ->
                 linkedMapOf(
                     "id" to row.long("id"),

@@ -7,6 +7,9 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -43,6 +46,7 @@ class ModelActivity : Activity() {
     private lateinit var selected: String
 
     private var modelBox: EditText? = null
+    private var quickBox: CheckBox? = null
     private var urlBox: EditText? = null
     private var keyBox: EditText? = null
     private var resultBox: LinearLayout? = null
@@ -79,6 +83,7 @@ class ModelActivity : Activity() {
         testing = null
         content.removeAllViews()
         modelBox = null
+        quickBox = null
         urlBox = null
         keyBox = null
         resultBox = null
@@ -166,6 +171,30 @@ class ModelActivity : Activity() {
             content.addView(modelButtons(preset.models))
         }
 
+        if (preset.id == "gemini") {
+            val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val check = CheckBox(this).apply {
+                setText(R.string.model_fast_replies)
+                setTextColor(getColor(R.color.ati_text))
+                isChecked = prefs.fastReplies
+            }
+            quickBox = check
+            panel.addView(spacer(10))
+            panel.addView(check)
+            panel.addView(textLine(getString(R.string.model_fast_note), 13f, R.color.ati_dim))
+            content.addView(panel)
+            fun showMode() {
+                val choice = ModelChoice(preset.id, model.text.toString())
+                panel.visibility = if (choice.supportsFastReplies) View.VISIBLE else View.GONE
+            }
+            showMode()
+            model.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = showMode()
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+
         // 密钥
         content.addView(spacer(16))
         content.addView(textLine(getString(R.string.model_key_label), 14f, R.color.ati_text))
@@ -226,6 +255,7 @@ class ModelActivity : Activity() {
             service = preset.id,
             model = modelBox?.text?.toString()?.trim().orEmpty(),
             baseUrl = urlBox?.text?.toString()?.trim().orEmpty(),
+            fastReplies = quickBox?.isChecked ?: app.prefs.fastReplies,
         )
         return buildProvider(choice, typed.ifEmpty { app.keys.get(preset.id) }, insecureHosts = INSECURE_HOSTS)
     }
@@ -247,6 +277,9 @@ class ModelActivity : Activity() {
         // 和默认的一样就不另外记：以后默认的模型名更新了，会跟着走
         prefs.setModelName(preset.id, if (model == preset.defaultModel) "" else model)
         if (preset.id == CUSTOM_ID) prefs.customBaseUrl = urlBox?.text?.toString().orEmpty()
+        if (ModelChoice(preset.id, model).supportsFastReplies) {
+            quickBox?.let { prefs.fastReplies = it.isChecked }
+        }
         prefs.modelService = preset.id
         log.info("用户把模型设成了：${describeChoice(prefs.modelChoice())}")
         app.brain?.modelChanged()

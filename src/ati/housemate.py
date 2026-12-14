@@ -440,9 +440,10 @@ class Room(QObject):
                 HOUSEMATE_SPOKE,
                 (f"{name}在她自己的窗口里对你说了{'一句' if len(texts) == 1 else f' {len(texts)} 句'}话。", *touches),
                 heard=tuple(f"{name}对你说：{text}" for text in texts),
+                peer_id=speaker_id,
             )
         else:
-            event = Event(HOUSEMATE_TOUCHED, tuple(touches))
+            event = Event(HOUSEMATE_TOUCHED, tuple(touches), peer_id=speaker_id)
         other.deliver(event, pending["wake"])
         if pending["rouse"]:
             other.wake_up(f"{name}{'对你说话' if texts else '碰了你的窗口'}，把你吵醒了。")
@@ -535,7 +536,7 @@ class Room(QObject):
         detail = f"{target.name()}躲开了你。" + (f"你这一段还可以再追她 {left} 次。" if left else "你这一段不能再追她了。")
         wake = left > 0 and self.chat_stop_reason() is None and not chaser.asleep()
         log.info("「%s」躲开了「%s」（这一段追了 %d 次）", chase["target"], chase["chaser"], chase["chases"])
-        chaser.deliver(Event(HOUSEMATE_TOUCHED, (detail,)), wake)
+        chaser.deliver(Event(HOUSEMATE_TOUCHED, (detail,), peer_id=chase["target"]), wake)
 
     def hold_stuck(self) -> Callable[[], None]:
         """动作自己在挪窗口：贴着的先不跟着动。返回放开的函数。"""
@@ -571,7 +572,7 @@ class Room(QObject):
         found = self.other(me)
         log.info("「%s」和对方分开了", me)
         if found is not None:
-            found[1].deliver(Event(HOUSEMATE_TOUCHED, (f"{self.name_of(me)}和你分开了，你们的窗口不再贴着。",)), False)
+            found[1].deliver(Event(HOUSEMATE_TOUCHED, (f"{self.name_of(me)}和你分开了，你们的窗口不再贴着。",), peer_id=me), False)
         chase = self._chase
         if chase is not None and chase["target"] == me and chase.get("armed"):
             self._dodged()
@@ -665,7 +666,8 @@ def register_talk_to(registry: ActionRegistry, room_of: Callable[[], tuple[Room,
         limit = ctx.permissions.limits.max_text_length
         if len(params.text) > limit:
             raise ActionRejected(CODE_OUT_OF_RANGE, f"文字太长：{len(params.text)} 个字符，上限 {limit} 个")
-        to = room.other_name(me)
+        recipient = room.other(me)[1]
+        to = recipient.name()
         body = ctx.body
         output_id = body.type_text(params.text, None)
 
@@ -674,7 +676,11 @@ def register_talk_to(registry: ActionRegistry, room_of: Callable[[], tuple[Room,
             body.cancel_output(output_id)
 
         def finished() -> None:
-            # 打完了她才听到
+            # 打完了她才听到。期间用户换了人，不能把这句话交给刚来的角色。
+            current = room.other(me)
+            if current is None or current[1] is not recipient:
+                completion.fail(CODE_CANCELLED_BY_USER, "原来的同住者已经离开，没把话传给别人", "cancelled")
+                return
             note = room.talk(me, params.text, turn)
             completion.succeed(TalkToData(characters=len(params.text), to=to, note=note))
 

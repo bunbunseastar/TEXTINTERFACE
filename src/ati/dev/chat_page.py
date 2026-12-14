@@ -266,6 +266,7 @@ class ChatHistoryPage(QWidget):
         splitter.setStretchFactor(1, 3)
         layout.addWidget(splitter, 1)
         self.refresh()
+        self._fresh = True  # 刚读过：紧接着显示出来时不用再读一遍（1.32.0）
 
     # ---- 显示 ----
 
@@ -381,10 +382,12 @@ class ChatHistoryPage(QWidget):
             self._show("", {})
             self._showing = ""
             return
+        self.day_list.blockSignals(True)  # 选上以后下面只显示一次，不让「选中变了」再显示一次
         for index in range(self.day_list.count()):
             if self.day_list.item(index).data(Qt.ItemDataRole.UserRole) == target:
                 self.day_list.setCurrentRow(index)
                 break
+        self.day_list.blockSignals(False)
         self._show_selected_day()
 
     def selected_day(self) -> str | None:
@@ -444,7 +447,8 @@ class ChatHistoryPage(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
         """切到这一页时读一遍最新的。"""
         super().showEvent(event)
-        if not self._showing.startswith("搜索"):
+        fresh, self._fresh = self._fresh, False
+        if not fresh and not self._showing.startswith("搜索"):
             self.refresh()
 
 

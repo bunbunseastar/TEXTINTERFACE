@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ati.core.events import MAX_LOOKS_PER_TURN
 from ati.screen.service import ScreenShare
 from ati.settings.manager import ScreenSection
 
@@ -32,8 +33,39 @@ INTRO = (
     "她暂停、免打扰、睡着、自主活动关着时也不看。屏幕上有密码、私人聊天时，先停再打开。"
 )
 
+INTERVAL_HINT = (
+    "可以带一位小数，最短 0.1 秒；上一眼还没看完时等它看完再看。填得越短越费钱，每天的眼数也用得越快"
+    "（1 秒一眼，200 眼三分多钟就用完）。\n"
+    "看得勤不等于她说得勤：她自己醒来最快多久一次，在「自主活动」页的「最短间隔」里调（最短 10 秒）。"
+    f"两次醒来之间攒下很多眼时，只给她最近的 {MAX_LOOKS_PER_TURN} 眼。"
+)
+
 _KEYS = ("interval_seconds", "skip_unchanged", "max_looks_per_day", "max_minutes")
 REFRESH_MS = 1000
+
+
+#: 最短的间隔（秒），和 ScreenSection.interval_seconds 的下限一样
+SHORTEST = 0.1
+
+
+class SecondsBox(QDoubleSpinBox):
+    """0.1–60 秒，直接打数字；中文输入法打出来的「。」「，」也当小数点。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setRange(0, 60)
+        self.setDecimals(1)
+        self.setSuffix(" 秒")
+        self.editingFinished.connect(self.settle)
+
+    def settle(self) -> float:
+        """填 0 就是最短的 0.1。（不把范围设成从 0.1 起：那样打「0」会被退回原来的数。）"""
+        if self.value() < SHORTEST:
+            self.setValue(SHORTEST)
+        return round(self.value(), 1)
+
+    def validate(self, text: str, position: int):
+        return super().validate(text.replace("。", ".").replace("，", "."), position)
 
 
 class ScreenPage(QWidget):
@@ -78,11 +110,11 @@ class ScreenPage(QWidget):
 
         box = QGroupBox("设置")
         form = QFormLayout(box)
-        self.interval_box = QDoubleSpinBox()
-        self.interval_box.setRange(20, 1800)
-        self.interval_box.setDecimals(0)
-        self.interval_box.setSuffix(" 秒")
-        form.addRow("多久看一眼", self.interval_box)
+        self.interval_box = SecondsBox()
+        form.addRow("多久看一眼（0–60 秒，自己填）", self.interval_box)
+        self.interval_hint = QLabel(INTERVAL_HINT)
+        self.interval_hint.setWordWrap(True)
+        form.addRow(self.interval_hint)
         self.skip_box = QCheckBox("画面和上一眼几乎一样时不看（不花钱）")
         form.addRow(self.skip_box)
         self.daily_box = QSpinBox()
@@ -111,7 +143,15 @@ class ScreenPage(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
-        self._timer.start()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        super().showEvent(event)
+        self.refresh()
+        self._timer.start()  # 看得见时才定时刷新
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     def load(self, section: ScreenSection) -> None:
         self.interval_box.setValue(section.interval_seconds)
@@ -122,7 +162,7 @@ class ScreenPage(QWidget):
 
     def chosen(self) -> ScreenSection:
         return self._settings().model_copy(update={
-            "interval_seconds": float(self.interval_box.value()),
+            "interval_seconds": self.interval_box.settle(),
             "skip_unchanged": self.skip_box.isChecked(),
             "max_looks_per_day": self.daily_box.value(),
             "max_minutes": float(self.minutes_box.value()),

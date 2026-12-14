@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "augustine-text-interface"
-version = "1.29.2"
+version = "1.35.0"
 description = "Augustine — Text Interface (ATI): 具有持续记忆、自主活动和窗口控制能力的桌面 AI 角色程序"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,6 +22,7 @@ dependencies = [
     "python-pptx>=1.0",
     # 1.14.1：HTTPS 用操作系统自己的证书校验（Windows 缺的根证书会像浏览器一样自动下载）。
     "truststore>=0.10",
+    "cryptography>=43",
 ]
 
 [project.optional-dependencies]

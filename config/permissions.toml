@@ -43,6 +43,7 @@ squeeze_window = true   # 挤另一个角色的窗口（推到屏幕边上再挤
 stick_to_window = true  # 把窗口贴到另一个角色的窗口上（贴着时一个动另一个跟着动；你拖开其中一个就分开）
 unstick_window = true   # 和另一个角色的窗口分开
 drag_other_window = true  # 拉拽另一个角色的窗口（还要在「能力」页单独勾上「拉拽对方」，默认不开）
+companion_window = true  # 主角色叫来或送走同住者；用户关掉后只允许叫回一次
 shout = true            # 突然用很大的字喊一句
 pin_window = true       # 自己把窗口置顶或取消置顶（你在右键菜单或托盘里改的，她要隔一段时间才能改回去）
 sway_to_music = true    # 跟着你放的歌晃窗口（还要在「设置」→「陪听歌」里打开；你一拖窗口就停）

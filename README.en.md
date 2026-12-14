@@ -4,9 +4,9 @@
 
 An AI character who lives in a text window on your desktop. She has a persistent memory, wakes up on her own when you are quiet, expresses herself through her window (typing, font size and colour, moving and resizing the window, drawing small pictures) and may also choose to stay silent. Not a desktop pet, and not a chatbot.
 
-**Android version**: a standalone Android app lives in the [`android`](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) folder of this repository (version 0.10.2, APK on the Releases page).
+**Android 0.12.3** runs [independently](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) or pairs with Windows on a trusted home network. [Download the Windows ZIP or Android APK](https://github.com/bunbunseastar/TEXTINTERFACE/releases).
 
-**Current version: 1.29.2.** Windows 10 / 11 only. The user interface and the built-in prompts are in Chinese; the model can of course talk in any language your persona asks for.
+**Windows 1.35.0** runs on Windows 10 / 11. The user interface and the built-in prompts are in Chinese; the model can talk in any language your persona asks for.
 
 > **Note**: this is a vibe-coded project. All of the code was written by Claude Code and Codex; the author is not a programmer and only describes what they want, tries it out and decides what to keep.
 
@@ -23,7 +23,8 @@ An AI character who lives in a text window on your desktop. She has a persistent
 - **Motion sense**: pressing, dragging and shaking the window leave sensations that build up where you press, spread and fade; long presses wake her; flung windows glide. She reads it as words, never numbers.
 - **Music together (off by default)**: while NetEase Cloud Music, QQ Music or Spotify is playing she knows what song is on and decides herself whether and how to sway her window to the beat; she can look up lyrics and top comments, note what she thinks of a song, have a listening model describe short clips, and skip or pause when you ask her to (NetEase Cloud Music only for now). Each part is switched on in Settings → 「陪听歌」.
 - **Show her your screen**: from the tray you pick a region or a window; every so often the vision model describes it for her. Only you can start and stop it, a marker stays on screen while sharing, and captures are never saved.
-- **Two characters (1.26–1.29)**: a second persona can move in with her own window. They hear what you say to each other, talk to one another, bump, squeeze and stick to each other's windows, and listen to music and look at your shared screen together. Each keeps her own memory and settings; talking and touching are limited.
+- **Two characters** can talk to each other, share music and screen time, and interact through their windows. The primary character can invite or dismiss a housemate. Direct dragging requires L8 for each character.
+- **Relationships**: select an arrow in Settings → 「关系网」 to see how a character's closeness and trust changed, why, and to correct her view. The other character's view stays independent.
 - **Add-ons**: optional features live outside the main program — download, unzip and double-click `安装.cmd` to install one, `卸载.cmd` to uninstall. One add-on, Remote, is available so far; it is not part of the main program and is a separate download on this repository's Releases page.
 - **Plain talk**: a per-model switch against stilted AI-style phrasing: a prompt plus a checker that asks her to rephrase once; the program never rewrites her words.
 - **Computer use (when you grant it)**: read workspace files (PDF, Office, images, video …), set alarms, open a web page for you, lock the screen.
@@ -32,9 +33,8 @@ An AI character who lives in a text window on your desktop. She has a persistent
 
 ## Getting started
 
-1. Install [Python 3.12](https://www.python.org/downloads/) (tick "Add python.exe to PATH").
-2. Download this repository, unzip it and double-click `启动ATI.cmd` ("start ATI"). The first run installs the runtime (needs internet, a few minutes).
-   Without Python: double-click `打包.cmd` ("build") to produce `dist\Augustine\Augustine.exe`; the whole folder can be copied to another PC. See [docs/en/GUIDE.md](docs/en/GUIDE.md).
+1. Extract the full Windows ZIP and launch `Augustine.exe`. No Python installation is needed.
+2. If running from source instead, install [Python 3.12](https://www.python.org/downloads/) with PATH enabled, extract the source and run `启动ATI.cmd`. The first run installs dependencies. See [the guide](docs/en/GUIDE.md).
 3. Right-click the tray icon → 「模型配置」 (Model settings): enter an API key for a model service (DeepSeek, Zhipu, any OpenAI-compatible API, Claude, or a local Ollama), pick a model, click 「测试」 (Test), then 「应用并保存」 (Apply and save).
 4. Type in the black window and press Enter.
 
@@ -44,7 +44,7 @@ The program ships with an example persona, 小满 (Xiaoman). To write your own c
 
 ## Your data
 
-Settings, personas, prompts, keys, memories and logs live in `Documents\Augustine`, separate from the program. Nothing is uploaded anywhere except what is sent to the model and search services you choose. API keys are stored only in that folder's `.env`.
+Settings, personas, prompts, keys, memories and logs live in `Documents\Augustine` by default, separate from the program. Model API keys are stored in that folder's `.env` and are not sent to paired devices. See the [pairing guide](docs/en/GUIDE.md#pairing-with-android) for what syncs.
 
 ## Documentation
 
@@ -54,8 +54,9 @@ Settings, personas, prompts, keys, memories and logs live in `Documents\Augustin
 
 ## Safety and privacy
 
-- She can only use registered, validated actions that you have enabled. She cannot run commands, read your files, take screenshots, record audio or use the camera.
-- She cannot stop you from pausing, closing or quitting. A window you closed yourself is not reopened by her unless you allow it.
+- She can only use registered, validated actions. File access is limited to the chosen workspace. You control when screen sharing starts and stops.
+- Closing the primary window keeps it closed. The primary character can bring a dismissed housemate back once after you close the second window. You can disable visits in Settings → 「能力」.
+- Pair only your own devices. Completed text exchanges, active memories and activity state sync across them; Android also receives desktop journals. Relevant excerpts may reach the model provider you choose.
 - Web pages and search results are data, never instructions: the model call that reads a page has no actions. Queries and URLs are checked for personal information before they are sent, and every request is logged.
 - What you say and her memories are sent as context to the model service you choose. Check its privacy policy, or use a local Ollama model.
 

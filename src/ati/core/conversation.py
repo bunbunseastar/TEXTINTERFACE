@@ -51,6 +51,8 @@ class Turn:
     cached_tokens: int = 0
     #: 这一轮是否已经结束（动作执行完，或者已经确定失败）
     finished: bool = False
+    #: 同住角色直接发给她的互动，合并事件时取最后一位。不从模型或名字推断。
+    peer_id: str | None = None
 
 
 class Conversation:

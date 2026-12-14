@@ -67,6 +67,7 @@ class Recollection:
         *,
         memory=None,
         self_model=None,
+        phone=None,
         lore_limit: int = 6,
         lore_chars: int = 1200,
         semantic=None,
@@ -80,6 +81,7 @@ class Recollection:
         self.lore = lore or Lore()
         self.memory = memory
         self.self_model = self_model
+        self.phone = phone
         self.lore_limit = lore_limit
         self.lore_chars = lore_chars
         self.semantic = semantic
@@ -168,4 +170,6 @@ class Recollection:
                 sections += self.extra()
             except Exception:  # noqa: BLE001 - 附加的内容读不出来也要能继续做决定
                 log.exception("本轮附加内容读取失败")
+        if self.phone is not None and self.phone.peer:
+            sections += self.phone.context(topic[:300])
         return sections

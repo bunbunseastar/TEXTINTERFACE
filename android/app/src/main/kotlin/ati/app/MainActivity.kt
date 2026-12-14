@@ -229,6 +229,9 @@ class MainActivity : Activity() {
         column.addView(space(12))
         column.addView(buttons(button(R.string.memory_open) { startActivity(Intent(this, MemoryActivity::class.java)) }))
 
+        column.addView(space(10))
+        column.addView(buttons(textButton("连接电脑") { startActivity(Intent(this, DesktopActivity::class.java)) }))
+
         // 她的情绪
         column.addView(space(24))
         column.addView(line(getString(R.string.section_emotion), 16f, R.color.ati_text))

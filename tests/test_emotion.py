@@ -253,7 +253,7 @@ def test_changes_are_recorded_and_survive_a_restart(store, qapp):
 
 
 def test_a_stretch_of_chat_lifts_the_mood_only_once(store, qapp):
-    """1.12.6，用户：「一段时间一直聊因为【用户发来消息】涨一次就行了，不用每条都长，还是要她自己说。」"""
+    """1.12.6，一次连续对话只触发一次来信加成"""
     clock = Clock(at(14))
     service = EmotionService(store, clock=clock, tick=False)
     service.on_user_message("[测试] 你好")
@@ -482,6 +482,7 @@ def test_emotion_page(make_app, tmp_path, wait_until):
     app.open_settings()
     page = app.emotion_page
     assert page is not None and "她的情绪" in app.settings_window.page_titles()
+    app.settings_window.show_page(page)  # 藏着的页不跟着刷新（1.32.0），切过去再看
     app.emotion.on_user_message("[测试] 你好")
     app.emotion.on_feeling("好奇", 2, "[测试] 想知道")
     assert page.table.rowCount() == 2

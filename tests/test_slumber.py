@@ -479,6 +479,7 @@ def test_the_tray_entry_always_wakes_her(make_app, tmp_path, wait_until):
     assert again.ok and again.data["already_asleep"] is True and again.data["minutes"] == 600
     app.open_settings()
     page = app.emotion_page
+    app.settings_window.show_page(page)  # 藏着的页不跟着刷新（1.32.0），切过去再看
     assert "睡着了" in page.sleep_label.text() and page.wake_button.isEnabled()
     app.wake_her()
     assert wait_until(lambda: len(provider.requests) == 1 and settled(app))

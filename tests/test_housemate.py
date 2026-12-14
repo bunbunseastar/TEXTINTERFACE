@@ -11,7 +11,7 @@ import pytest
 
 from agent_rig import ScriptedProvider, act, decision, say
 from ati.core.capabilities import CapabilityManager
-from ati.core.events import HOUSEMATE_SPOKE, OVERHEARD, Event
+from ati.core.events import HOUSEMATE_SPOKE, OVERHEARD, SCHEDULED_WAKE, Event
 from ati.housemate import (
     HOUSEMATE_FILE,
     TALK_TO,
@@ -296,6 +296,46 @@ def test_whisper_is_only_heard_by_one(make_main, two_settings, wait_until):  # n
     send(main, "[测试] 公开的话")
     assert wait_until(lambda: len(main.conversation.finished_turns()) == 2 and settled(main))
     assert any(event.type == OVERHEARD for event in beta.scheduler._pending)
+
+
+def test_whisper_covers_her_own_turns_while_it_is_on(make_main, two_settings, wait_until):  # noqa: F811
+    """1.29.3：悄悄话开着时，她自己醒来接着在窗口里说的话，另一个也听不到；关掉以后又听得到。"""
+    main = make_main(two_settings(permissions=WITH_TALK))
+    assert main.companions.call("beta") is None
+    beta = main.companions.companion
+    provider = ScriptedProvider(decision(say("[测试] 好，我不说")), decision(say("[测试] 我还在想你说的那件事")))
+    main.runner.set_provider(provider)
+    main.scheduler.set_enabled(True)  # 她自己醒来要自主活动开着
+    main.body.window.whisper.setChecked(True)
+    send(main, "[测试] 只告诉你的秘密")
+    assert wait_until(lambda: len(main.conversation.finished_turns()) == 1 and settled(main))
+    main.agent.wake([Event(SCHEDULED_WAKE, ("[测试] 自己醒了",))])
+    assert wait_until(lambda: len(main.conversation.finished_turns()) == 2 and settled(main))
+    assert main.conversation.finished_turns()[-1].event == SCHEDULED_WAKE
+    woke_text = "\n".join(message.content for message in provider.requests[1].messages)
+    assert "开着悄悄话" in woke_text and "乙乙听不到" in woke_text
+    assert not any(event.type == OVERHEARD for event in beta.scheduler._pending)
+    # 关掉悄悄话以后，她自己醒来说的话乙乙又听得到
+    main.body.window.whisper.setChecked(False)
+    main.runner.set_provider(ScriptedProvider(decision(say("[测试] 这句大家听"))))
+    main.agent.wake([Event(SCHEDULED_WAKE, ("[测试] 又醒了",))])
+    assert wait_until(lambda: len(main.conversation.finished_turns()) == 3 and settled(main))
+    heard = [event for event in beta.scheduler._pending if event.type == OVERHEARD]
+    assert heard and all("我还在想" not in line for event in heard for line in event.heard)
+    assert any("这句大家听" in line for event in heard for line in event.heard)
+
+
+def test_whisper_turned_off_before_she_answers_still_private(make_main, two_settings, wait_until):  # noqa: F811
+    """1.29.3：悄悄说完马上关掉「悄」，她这一轮回的话还是只有你们两个知道。"""
+    main = make_main(two_settings(permissions=WITH_TALK))
+    assert main.companions.call("beta") is None
+    beta = main.companions.companion
+    main.runner.set_provider(ScriptedProvider(decision(say("[测试] 收到"))))
+    main.body.window.whisper.setChecked(True)
+    send(main, "[测试] 秘密")
+    main.body.window.whisper.setChecked(False)
+    assert wait_until(lambda: len(main.conversation.finished_turns()) == 1 and settled(main))
+    assert not any(event.type == OVERHEARD for event in beta.scheduler._pending)
 
 
 def _fast_autonomy() -> AutonomySection:

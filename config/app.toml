@@ -131,12 +131,15 @@ min_seconds_between_returns = 600 # 两次「有人回来了」之间至少隔�
 [web]
 # 上网（只读）。她要真的能上网，还要 permissions.toml 允许 web_search / web_read，并且在「设置」→「能力」里开放「学习」（L6）。
 # 下面是默认值；在「设置」→「上网」里改了的保存在 data/web.json，以那里为准。
-search_service = ""               # 搜索服务：deepseek / zhipu / bocha / tavily / brave / searxng；空着表示还没选
+search_service = ""               # 搜索服务：deepseek / zhipu / bocha / tavily / brave / grok / searxng；空着表示还没选
 search_base_url = ""              # 改搜索服务的地址（SearXNG 必须填）；空着用默认地址
 max_results = 5                   # 一次搜索最多几条结果（1–10）
 max_searches_per_day = 20         # 每天最多搜几次
 max_reads_per_day = 30            # 每天最多读几个网页
 confirm_before_search = false     # 每次搜索之前先在窗口里问你
+search_x_posts = false            # 她能不能搜 X（推特）上的帖子：用 Grok，要 xAI 的密钥，按取回的帖子条数收费
+max_x_searches_per_day = 5        # 每天最多搜几次 X（也算进每天的搜索次数）
+grok_model = "grok-4.7"           # 「Grok 搜索」和搜 X 用哪个 Grok 模型
 timeout_seconds = 20              # 打开网页、调用搜索服务最多等几秒
 max_page_kb = 2000                # 一个网页最多读多少 KB
 max_page_chars = 12000            # 交给「网页摘录」的正文最多多少字
@@ -242,7 +245,7 @@ max_controls_per_message = 3  # 你说一次话她最多按几下
 # 开着时每隔一段截一张你选的那一块，交给「模型配置」里给「看图」选的模型描述，她看到的只是描述。截图只在内存里，用完就丢。
 # 开着时那一块围着橙色的框，屏幕上方一条「她在看 … 停」（她看不见这些）。她暂停、免打扰、睡着、自主活动关着时不看。
 # 「设置」→「屏幕分享」里保存的在 data/screen.json，叠加在这里之上。
-interval_seconds = 60     # 多久看一眼（最短 20 秒）
+interval_seconds = 60     # 多久看一眼（0.1–60 秒，可以带小数）。越短越费钱，也越快用完每天的眼数
 skip_unchanged = true     # 画面和上一眼几乎一样时不看（不花钱）
 max_looks_per_day = 200   # 每天最多看几眼（每一眼是「看图」模型的一次调用）
 max_minutes = 60          # 一次最长看多久，到了自己停

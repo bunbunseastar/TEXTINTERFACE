@@ -93,8 +93,12 @@ class Prefs(context: Context) {
     /** 现在的选择。密钥不在这里（在 [KeyVault] 里）。 */
     fun modelChoice(): ModelChoice {
         val service = modelService
-        return ModelChoice(service, modelName(service), if (service == CUSTOM_ID) customBaseUrl else "")
+        return ModelChoice(service, modelName(service), if (service == CUSTOM_ID) customBaseUrl else "", fastReplies)
     }
+
+    var fastReplies: Boolean
+        get() = store.getBoolean(KEY_FAST_REPLIES, true)
+        set(value) = store.edit().putBoolean(KEY_FAST_REPLIES, value).apply()
 
     // ---- 看图（B1） ----
 
@@ -281,6 +285,7 @@ class Prefs(context: Context) {
         const val KEY_AUTO_DND = "autonomy.dnd_until_ms"
         const val KEY_SERVICE = "model.service"
         const val KEY_MODEL = "model.name."
+        const val KEY_FAST_REPLIES = "model.gemini38.fastReplies"
         const val KEY_CUSTOM_URL = "model.custom_url"
         const val KEY_PERSONA = "persona.active"
         const val KEY_VISION_SERVICE = "vision.service"

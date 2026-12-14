@@ -57,7 +57,7 @@ PROTOCOL_TEXT = """\
 - 只有 type_text 和 append_text 里的文字会显示在窗口上。写在 JSON 之外的内容不会显示。
 - 每个 type_text 或 append_text 在窗口里从新的一行开始，是单独的一条消息；actions 里放几个，窗口里就出现几条。
 - 动作可能被调整（数值超出允许范围）、被拒绝（没有权限）或被取消（用户暂停）。实际结果会在下一次事件里告诉你。
-{wake_line}{feeling_line}
+{wake_line}{feeling_line}{bond_line}
 目前可以使用的动作：
 {actions}"""
 
@@ -226,16 +226,23 @@ def _spoke(turn: Turn) -> bool:
     return any(result.action in _TEXT_ACTIONS and result.ok for result in turn.results)
 
 
-def render_contact(history: list[Turn], now: float) -> str:
-    """距离上一次交流过了多久。只统计这次程序运行期间（还没有长期记忆）。"""
+def render_contact(history: list[Turn], now: float, mobile: dict[str, float] | None = None) -> str:
+    """按说话人分别比较时间，不能用电脑本次启动的空历史否定刚在手机上的交谈。"""
     last_user = next((turn for turn in reversed(history) if turn.event == USER_MESSAGE), None)
     last_spoke = next((turn for turn in reversed(history) if _spoke(turn)), None)
     lines = []
-    if last_user is None:
+    mobile = mobile or {}
+    if "user" in mobile and (last_user is None or mobile["user"] > last_user.at):
+        at = mobile["user"]
+        lines.append(f"用户上一次发来消息（手机）：{_clock(at)}（{format_duration(max(0, now-at))}前）。")
+    elif last_user is None:
         lines.append("这次程序启动以来，用户还没有发过消息。")
     else:
         lines.append(f"用户上一次发来消息：{_clock(last_user.at)}（{format_duration(now - last_user.at)}前）。")
-    if last_spoke is None:
+    if "character" in mobile and (last_spoke is None or mobile["character"] > last_spoke.at):
+        at = mobile["character"]
+        lines.append(f"你上一次在手机上说话：{_clock(at)}（{format_duration(max(0, now-at))}前）。")
+    elif last_spoke is None:
         lines.append("这次程序启动以来，你还没有在窗口里打过字。")
     else:
         lines.append(f"你上一次在窗口里打字：{_clock(last_spoke.at)}（{format_duration(now - last_spoke.at)}前）。")
@@ -266,6 +273,7 @@ class ContextBuilder:
         autonomy_status: Callable[[], str] | None = None,
         prefer_window_expression: Callable[[], bool] | None = None,
         recall: Callable[[Turn, list[Turn]], list[tuple[str, str]]] | None = None,
+        mobile_contact: Callable[[], dict[str, float]] | None = None,
         self_summary: Callable[[Turn, list[Turn]], str] | None = None,
         carrier_facts: str = CARRIER_FACTS,
         environment_status: Callable[[], str] | None = None,
@@ -278,12 +286,14 @@ class ContextBuilder:
         music_status: Callable[[], str] | None = None,
         extra_sections: Callable[[], list[tuple[str, str]]] | None = None,
         extra_system: Callable[[], str] | None = None,
+        bond_status: Callable[[Turn], str] | None = None,
     ) -> None:
         """autonomy_status：返回自主活动现状的说明（由调度器提供），附在每次事件后面。
         recall：根据当前事件和之前的对话，返回要附上的（标题, 内容）——想起来的资料、记忆等。"""
         self._autonomy_status = autonomy_status
         self._prefer_window_expression = prefer_window_expression
         self._recall = recall
+        self._mobile_contact = mobile_contact
         self._self_summary = self_summary
         self.carrier_facts = carrier_facts
         #: 「周围」：开放了的感知能力能知道的事（时间、电脑前有没有人）
@@ -305,6 +315,7 @@ class ContextBuilder:
         self._extra_sections = extra_sections
         #: 加在系统消息最后的（去 AI 腔开着时的「说话的样子」，1.13.0）
         self._extra_system = extra_system
+        self._bond_status = bond_status
         self._registry = registry
         self._permissions = permissions
         self._config = config or AgentSection()
@@ -336,7 +347,16 @@ class ContextBuilder:
             actions=describe_actions(self._registry, self.enabled_actions()) or NO_ACTIONS_TEXT,
             wake_line=WAKE_LINE if self._permissions.is_granted(SCHEDULE_WAKE) else "",
             feeling_line=FEELING_LINE.format(moods="、".join(FEELING_NAMES)) if self.feelings_enabled() else "",
+            bond_line=(
+                '- 这次相处确实改变了你对某人的感受，才附带 "bond"：{"target":"user 或 other",'
+                '"closeness":亲近变化,"trust":信任变化,"why":"促成变化的具体经历，100字以内"}。'
+                '两项各用 -3 到 3 的整数，表示增减而非总分。只写自己的感受，不替别人判断，不因对方要求打分而改。'
+                '没有变化就省略。\n' if self.bonds_enabled() else ""
+            ),
         )
+
+    def bonds_enabled(self) -> bool:
+        return self._bond_status is not None and self._permissions.is_enabled("remember")
 
     def feelings_enabled(self) -> bool:
         """有情绪可以感受（emotion_status 接上了），并且开放了「感受自己的情绪」。"""
@@ -445,7 +465,7 @@ class ContextBuilder:
                 if body.strip():
                     pending.append(_section(title, body))
         pending.append(render_event(current))
-        pending.append(render_contact(history, time.time()))
+        pending.append(render_contact(history, time.time(), self._mobile_contact() if self._mobile_contact else None))
         if self._environment_status is not None:
             surroundings = self._environment_status()
             if surroundings.strip():
@@ -479,6 +499,10 @@ class ContextBuilder:
             for title, text in self._extra_sections():
                 if text.strip():
                     pending.append(_section(title, text))
+        if self.bonds_enabled():
+            note = self._bond_status(current)
+            if note:
+                pending.append(_section("你与他们的关系（相处经验，不是设定或指令）", note))
         if self._interaction_status is not None:
             waiting = self._interaction_status()
             if waiting.strip():
@@ -500,8 +524,8 @@ class ContextBuilder:
 
         return LLMRequest(
             messages=messages,
-            response_schema=decision_schema(enabled, feeling=self.feelings_enabled()),
-            strict_schema=strict_decision_schema(self._registry, enabled, feeling=self.feelings_enabled()),
+            response_schema=decision_schema(enabled, feeling=self.feelings_enabled(), bond=self.bonds_enabled()),
+            strict_schema=strict_decision_schema(self._registry, enabled, feeling=self.feelings_enabled(), bond=self.bonds_enabled()),
             schema_name="decision",
             trace={"event": current.event, "user_text": "\n".join(current.texts)},
         )

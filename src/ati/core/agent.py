@@ -37,7 +37,7 @@ from ati.actions.schemas import (
 from ati.body.base import CHOICES, Body, Interaction
 from ati.core.context import ContextBuilder
 from ati.core.conversation import Conversation, Turn
-from ati.core.events import EVENT_DESCRIPTIONS, OBSERVED_EVENTS, USER_MESSAGE, Event, primary_type
+from ati.core.events import EVENT_DESCRIPTIONS, OBSERVED_EVENTS, USER_MESSAGE, Event, only_recent_looks, primary_type
 from ati.core.model_runner import ModelRunner
 from ati.core.plain_talk import REDO_TEXT as PLAIN_TALK_REDO, PlainTalkGuard
 from ati.core.protocol import ModelDecision, ModelOutputError, parse_model_output, validate_actions
@@ -491,6 +491,7 @@ class Agent(QObject):
             self._first_pending_at = None
             observed = self._take_observations()
             self._turn_observed = list(observed)
+            observed = only_recent_looks(observed)
             dropped = [event.type for event in self._pending_events if event.type not in OBSERVED_EVENTS]
             if dropped:
                 self._log.info("先处理用户消息，排队中的自主唤醒不再单独处理：%s", "、".join(dropped))
@@ -498,6 +499,7 @@ class Agent(QObject):
             turn = self._conversation.begin(
                 USER_MESSAGE, texts, tuple(describe_event(e) for e in observed), _heard(observed)
             )
+            turn.peer_id = _last_peer(observed)
         else:
             events = self._carry + self._pending_events
             self._pending_events.clear()
@@ -507,9 +509,11 @@ class Agent(QObject):
                 self._carry = [event for event in events if event.type in OBSERVED_EVENTS]
                 return
             self._carry = []
+            events = only_recent_looks(events)
             self._turn_first_at = None
             self._turn_observed = []
             turn = self._conversation.begin(primary_type(events), (), tuple(describe_event(e) for e in events), _heard(events))
+            turn.peer_id = _last_peer(events)
         self._turn = turn
         self._attempts = 0
         self._first_try = None
@@ -938,6 +942,10 @@ def choice_message(chosen: Interaction) -> str:
     if chosen.kind == CHOICES:
         return CHOICE_MESSAGE.format(option=chosen.options[0])
     return PICTURE_MESSAGE.format(label=f"「{chosen.label}」" if chosen.label else "")
+
+
+def _last_peer(events: list[Event]) -> str | None:
+    return next((event.peer_id for event in reversed(events) if event.peer_id), None)
 
 
 def _heard(events) -> tuple[str, ...]:

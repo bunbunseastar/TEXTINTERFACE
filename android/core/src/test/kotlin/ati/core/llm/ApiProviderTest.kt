@@ -16,6 +16,49 @@ private const val KEY = "sk-test-0123456789abcdef"
 private val SCHEMA: Map<String, Any?> = mapOf("type" to "object", "required" to listOf("actions"))
 
 class ApiProviderTest {
+    @Test
+    fun 快速回复只影响谷歌指定模型的用户对话() {
+        val flash = ModelChoice("gemini", "gemini-3.8-flash")
+        val request = ask("测试句不应进入网络计时日志").copy(userReply = true)
+        val cases = listOf(
+            flash to request,
+            flash to request.copy(userReply = false),
+            flash.copy(fastReplies = false) to request,
+            flash.copy(model = "gemini-4-hydrogen") to request,
+            ModelChoice("deepseek") to request,
+            ModelChoice(CUSTOM_ID, flash.model, server.baseUrl) to request,
+        )
+        for ((index, pair) in cases.withIndex()) {
+            val (choice, turn) = pair
+            val selected = buildProvider(choice, KEY) as ApiProvider
+            // 仅替换测试地址；保留真实服务选择、请求构造、HTTP 收发及解析。
+            val provider = ApiProvider(selected.model, selected.options.copy(baseUrl = server.baseUrl), logs.logger("ati.llm"))
+            server.say("""{"actions": []}""")
+            provider.generate(turn)
+            val json = server.seen[index].json
+            if (index == 0) assertEquals("low", json["reasoning_effort"]) else assertFalse("reasoning_effort" in json)
+            assertFalse("userReply" in json || "trace" in json)
+            assertEquals(selected.model, json["model"])
+            assertEquals(server.seen.first().json["messages"], json["messages"])
+        }
+        assertEquals(cases.size, server.seen.size)
+        assertTrue("快速回复" in describeChoice(flash))
+        assertFalse("快速回复" in describeChoice(flash.copy(fastReplies = false)))
+        assertEquals(1, records.count { "快速回复" in it.message && "等响应头" in it.message })
+        assertEquals(4, records.count { "常规回复" in it.message })
+        assertFalse(records.any { KEY in it.message || "测试句" in it.message })
+    }
+
+    @Test
+    fun 快速回复等模型不会被连接限时截断() {
+        server.reply(body = """{"choices":[{"message":{"content":"收到"}}]}""", delayMs = 220)
+        var timing = ""
+        val response = postJson(server.baseUrl, emptyMap(), timeoutSeconds = 4.0, connectLimitMs = 100,
+            onTiming = { timing = it })
+        assertTrue("choices" in response)
+        assertTrue(Regex("等响应头 ([0-9]+) 毫秒").find(timing)!!.groupValues[1].toLong() >= 150)
+    }
+
     private val server = FakeServer()
     private val records = mutableListOf<Record>()
     private val logs = Logs().apply { addSink(Sink { records.add(it) }) }

@@ -69,10 +69,10 @@ LEVELS: tuple[Level, ...] = (
         "窗口身体",
         "开始探索移动、缩放和透明度；抖一下、跳一下，弹出来挡住屏幕；自己把窗口置顶；跟着用户放的歌晃，"
         "看在放的歌的歌词和热评，记下自己对歌的看法；用户叫她时替用户切歌、暂停；"
-        "有另一个角色同住时，撞、挤、贴上她的窗口，和她分开",
+        "叫来或送走同住者，撞、挤、贴上她的窗口，和她分开",
         ("resize_window", "move_window", "set_opacity", "minimize", "restore", "show_window", "hide_window",
          "wiggle", "pop_out", "pop_back", "pin_window", "sway_to_music", "stop_swaying", "look_up_song", "note_song",
-         "control_music", "bump_window", "squeeze_window", "stick_to_window", "unstick_window"),
+         "control_music", "bump_window", "squeeze_window", "stick_to_window", "unstick_window", "companion_window"),
     ),
     Level("L4", "环境感知", "了解时间、用户是否空闲及自身状态", ("observe_body", "get_time", "get_idle_state")),
     Level("L5", "互动", "给用户出选项、画可以点的小图，等用户来点；向用户要东西",
@@ -102,6 +102,7 @@ ADDED_LATER: dict[str, str] = {
     "squeeze_window": "1.28.0",
     "stick_to_window": "1.28.0",
     "unstick_window": "1.28.0",
+    "companion_window": "1.35.0",
 }
 ALL_CAPABILITIES: tuple[str, ...] = tuple(name for level in LEVELS for name in level.capabilities)
 
@@ -136,6 +137,7 @@ CAPABILITY_NAMES: dict[str, str] = {
     "stick_to_window": "把窗口贴到另一个角色的窗口上",
     "unstick_window": "和另一个角色的窗口分开",
     "drag_other_window": "拉拽另一个角色的窗口",
+    "companion_window": "叫来和送走同住者（仅主角色）",
     "observe_body": "观察自己的窗口",
     "get_time": "看时间",
     "get_idle_state": "知道电脑前有没有人",

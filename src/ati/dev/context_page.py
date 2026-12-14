@@ -1,6 +1,6 @@
 """「设置」→「对话长度」（1.12.5）：每次给模型多少对话、老对话压不压成摘要，以及大概花多少 token。
 
-用户 2026-12-06：「最好能够控制上下文的量来控制成本以免聊到后面聊一句就要非常多的token。但是跨对话必须有连续性」。
+在控制开销的同时保持跨会话的连续性。
 做法见 core/history_summary.py。这里的 token 数都是估算（中文大约每字 0.6 个 token），
 「最近一次调用」那一行是服务商报的真实数字。
 """
@@ -125,19 +125,32 @@ class ContextPage(QWidget):
         layout.addWidget(summary_group, 1)
 
         self.load(settings())
-        history.changed.connect(lambda _text: self.refresh())
+        history.changed.connect(lambda _text: self.refresh() if self.isVisible() else None)
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        super().showEvent(event)
+        self.refresh()
         self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     # ---- 设置 ----
 
     def load(self, section: AgentSection) -> None:
+        fields = (self.turns_box, self.chars_box, self.summary_check, self.summary_chars_box)
+        for field in fields:
+            field.blockSignals(True)  # 填一个数就会算一遍花费：都填好了再算一次
         self.turns_box.setValue(section.max_history_turns)
         self.chars_box.setValue(section.max_history_chars)
         self.summary_check.setChecked(section.summarize_history)
         self.summary_chars_box.setValue(section.max_summary_chars)
+        for field in fields:
+            field.blockSignals(False)
         self.refresh()
 
     def chosen(self) -> AgentSection:

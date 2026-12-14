@@ -307,10 +307,90 @@ def test_search_skips_bad_results_and_limits_the_count(fake_server):
 
 
 def test_every_service_is_described():
-    assert [service.key for service in SERVICES] == ["deepseek", "zhipu", "bocha", "tavily", "brave", "searxng"]
+    assert [service.key for service in SERVICES] == ["deepseek", "zhipu", "bocha", "tavily", "brave", "grok", "searxng"]
     assert service_named("deepseek").key_env == "DEEPSEEK_API_KEY"
     assert service_named("zhipu").key_env == "ZHIPU_API_KEY"
     assert service_named("searxng").need_url and not service_named("searxng").key_env
+
+
+# ---- Grok：网页和 X 上的帖子（1.30.0）----
+
+
+def grok_reply(results, citations, **extra):
+    """照 xAI 文档里 /v1/responses 的样子：工具记录、一条 message，来源在 citations。"""
+    return Reply(body={
+        "object": "response", "status": "completed", "error": None, "model": "grok-4.7",
+        "output": [
+            {"type": "reasoning", "summary": []},
+            {"type": "message", "role": "assistant", "status": "completed", "content": [
+                {"type": "output_text", "text": json.dumps({"results": results}, ensure_ascii=False), "annotations": []}]},
+        ],
+        "citations": citations,
+        "usage": {"input_tokens": 10, "output_tokens": 5, "server_side_tool_usage_details": {"web_search_calls": 1}},
+        **extra,
+    })
+
+
+def grok_item(url, title="[测试] 标题", snippet="[测试] 摘要", date="2026-06-01"):
+    return {"title": title, "url": url, "snippet": snippet, "date": date}
+
+
+def ask_grok(server, **options):
+    return run_search(service_named("grok"), "[测试] 茶", key="xai-test-key", count=3, base_url=server.url,
+                      use_system_proxy=False, **options)
+
+
+def test_grok_searches_the_web_and_drops_made_up_urls(fake_server):
+    fake_server.add(grok_reply(
+        [grok_item("https://a.example.com/1/", snippet="[测试] 摘要[[1]](https://a.example.com/1)"),
+         grok_item("https://made-up.example.com/")],
+        ["https://www.a.example.com/1?utm_source=x", "https://b.example.com/"],
+    ))
+    hits = ask_grok(fake_server)
+    request = fake_server.received[0]
+    assert request.path == "/responses" and request.headers["authorization"] == "Bearer xai-test-key"
+    assert request.body["tools"] == [{"type": "web_search"}] and request.body["model"] == "grok-4.7"
+    assert request.body["store"] is False and request.body["max_turns"] == 3
+    assert request.body["input"][-1]["content"] == "搜索词：[测试] 茶"
+    assert [(hit.url, hit.snippet, hit.date) for hit in hits] == [("https://a.example.com/1/", "[测试] 摘要", "2026-06-01")]
+
+
+def test_grok_searches_x_posts(fake_server):
+    fake_server.add(grok_reply(
+        [grok_item("https://x.com/tea/status/123", title="@tea"), grok_item("https://x.com/tea/status/999"),
+         grok_item("https://a.example.com/1")],
+        ["https://x.com/i/status/123", "https://a.example.com/1"],
+    ))
+    hits = ask_grok(fake_server, x_posts=True, grok_model="another-model")
+    body = fake_server.received[0].body
+    assert body["tools"] == [{"type": "x_search"}] and body["max_turns"] == 2
+    assert body["model"] == "another-model" and "reasoning" not in body
+    assert [(hit.url, hit.title, hit.site) for hit in hits] == [("https://x.com/tea/status/123", "@tea", "X")]
+
+
+@pytest.mark.parametrize("reply, message", [
+    (grok_reply([grok_item("https://made-up.example.com/")], ["https://a.example.com/"]), "对不上"),
+    (grok_reply([grok_item("https://a.example.com/")], []), "对不上"),
+    (grok_reply([], [], status="incomplete"), "没有搜完"),
+    (Reply(body={"status": "completed", "output": [{"type": "message", "content": [
+        {"type": "output_text", "text": "[测试] 我搜到了一些东西"}]}]}), "没有按要求"),
+    (Reply(body={"status": "completed"}), "没有按要求"),
+])
+def test_grok_bad_answers_are_not_used(fake_server, reply, message):
+    fake_server.add(reply)
+    with pytest.raises(LLMProviderError, match=message):
+        ask_grok(fake_server)
+
+
+def test_grok_finding_nothing_is_not_an_error(fake_server):
+    fake_server.add(grok_reply([], []))
+    assert ask_grok(fake_server) == []
+
+
+def test_other_services_cannot_search_x(fake_server):
+    with pytest.raises(LLMProviderError, match="搜不了 X"):
+        run_search(service_named("deepseek"), "茶", key="k" * 8, base_url=fake_server.url, x_posts=True)
+    assert not fake_server.received
 
 
 # ---- 打开网页 ----
@@ -482,6 +562,40 @@ def test_confirm_before_search(web, fake_server, wait_until):
     web.state["answer"] = True
     fake_server.add(Reply(body={"results": []}))
     assert run(web, wait_until, "search", "茶", "想喝").ok
+
+
+def x_run(web, wait_until, query="茶", purpose=""):
+    outcomes = []
+    web.search(query, purpose, outcomes.append, x_posts=True)
+    assert wait_until(lambda: outcomes, timeout_ms=5000)
+    return outcomes[0]
+
+
+def test_x_posts_need_the_switch_the_key_and_have_their_own_limit(web, wait_until):
+    """搜 X：没打开、没密钥都不发；用 Grok，不用用户选的那家；次数另有上限，也算进总次数。"""
+    calls = []
+
+    def fake_search(service, query, **options):
+        calls.append((service.key, query, options["base_url"], options["x_posts"], options["grok_model"], options["key"]))
+        return []
+
+    web._run_search = fake_search
+    outcome = x_run(web, wait_until)
+    assert outcome.code == "web_not_ready" and "没有打开" in outcome.message
+    web.state["settings"] = web.settings.model_copy(update={"search_x_posts": True, "max_x_searches_per_day": 1})
+    assert "xAI 的密钥" in x_run(web, wait_until).message
+    web._secrets = {"XAI_API_KEY": "xai-test-key"}.get
+    web.state["settings"] = web.settings.model_copy(update={"private_words": ["张小明"]})
+    assert x_run(web, wait_until, "张小明").code == "web_private"
+    web.state["settings"] = web.settings.model_copy(update={"confirm_before_search": True})
+    outcome = x_run(web, wait_until, "茶", "想看大家怎么说")
+    assert outcome.ok and "陌生人" in outcome.data["notice"] and "X" in outcome.data["service"]
+    assert web.state["asked"] == [("茶（搜 X 上的帖子）", "想看大家怎么说")]
+    assert calls == [("grok", "茶", "", True, "grok-4.7", "xai-test-key")]
+    outcome = x_run(web, wait_until)
+    assert outcome.code == "web_budget" and "搜 X 的次数" in outcome.message and len(calls) == 1
+    assert web.usage() == (1, 0) and "其中 X 1/1 次" in web.usage_text()
+    assert log_rows(web)[-2]["service"] == "grok-x"
 
 
 def test_search_without_a_service(web, fake_server, wait_until):

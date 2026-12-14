@@ -136,7 +136,10 @@ fun postJson(
     cancel: CancelToken? = null,
     secrets: Collection<String> = emptyList(),
     deadlineSeconds: Double? = null,
-): Map<String, Any?> = requestJson("POST", url, payload, headers, timeoutSeconds, cancel, secrets, deadlineSeconds)
+    connectLimitMs: Int? = null,
+    onTiming: ((String) -> Unit)? = null,
+): Map<String, Any?> = requestJson("POST", url, payload, headers, timeoutSeconds, cancel, secrets, deadlineSeconds,
+    connectLimitMs, onTiming)
 
 /** 用 GET 读取一个 JSON 对象（例如服务端的模型列表）。超时、取消和报错的规则与 [postJson] 相同。 */
 fun getJson(
@@ -157,6 +160,8 @@ private fun requestJson(
     cancel: CancelToken?,
     secrets: Collection<String>,
     deadlineSeconds: Double?,
+    connectLimitMs: Int? = null,
+    onTiming: ((String) -> Unit)? = null,
 ): Map<String, Any?> {
     val endpoint = Endpoint(url, secrets)
     val where = endpoint.where
@@ -169,7 +174,8 @@ private fun requestJson(
     } catch (error: Exception) {
         throw LlmProviderError("地址不合法：${redact(url, secrets)}（${error.javaClass.simpleName}）")
     }
-    connection.connectTimeout = timeoutMs
+    // 连接单个地址和等待完整回答是两个阶段。别把整轮的限时都花在一个连不通的地址上。
+    connection.connectTimeout = connectLimitMs?.coerceIn(1, timeoutMs) ?: timeoutMs
     connection.readTimeout = timeoutMs
     connection.instanceFollowRedirects = false
     connection.useCaches = false
@@ -207,13 +213,18 @@ private fun requestJson(
     var connected = false
     val status: Int
     val raw: ByteArray
+    val started = System.nanoTime()
+    var sentAt = 0L
+    var headersAt = 0L
     try {
         connection.connect()
         connected = true
         cancel?.raiseIfCancelled()
         if (expired.get()) throw SocketTimeoutException("deadline")
         if (body != null) connection.outputStream.use { it.write(body) }
+        sentAt = System.nanoTime()
         status = connection.responseCode
+        headersAt = System.nanoTime()
         val stream: InputStream? = if (status in 200..299) connection.inputStream else connection.errorStream
         raw = stream?.use { readLimited(it) } ?: ByteArray(0)
     } catch (error: LlmProviderError) {
@@ -227,8 +238,15 @@ private fun requestJson(
         }
         throw translate(error, where, connected, timeoutSeconds, secrets)
     } finally {
+        val ended = System.nanoTime()
         finished.countDown()
         abort()
+        onTiming?.let { report ->
+            fun ms(duration: Long) = duration / 1_000_000
+            val sent = if (sentAt == 0L) ended else sentAt
+            val received = if (headersAt == 0L) ended else headersAt
+            report("连接和提交 ${ms(sent - started)} 毫秒，等响应头 ${ms(received - sent)} 毫秒，接收正文 ${ms(ended - received)} 毫秒")
+        }
     }
 
     cancel?.raiseIfCancelled()

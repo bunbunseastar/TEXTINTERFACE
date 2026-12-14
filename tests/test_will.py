@@ -86,7 +86,7 @@ def test_pop_out_respects_the_limits(make_app, tmp_path, wait_until):
 
 
 def test_without_seconds_she_stays_out_until_she_goes_back(make_app, tmp_path, wait_until):
-    """1.12.7，用户：「她那一阵子完了之后会记得调回去，比如下一次对话，不是马上必须回去。」"""
+    """1.12.7，不强制立即恢复窗口"""
     app = make_app(settings_for(tmp_path))
     app.body.window.show()
     wait_until(lambda: False, 100)

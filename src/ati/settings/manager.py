@@ -281,7 +281,7 @@ class WebSection(_Section):
     她要真的能上网，还要 permissions.toml 允许 web_search / web_read，并且在「能力」页开放。
     """
 
-    #: 用哪家搜索服务（deepseek / zhipu / bocha / tavily / brave / searxng）。空字符串表示还没选，不能搜索
+    #: 用哪家搜索服务（deepseek / zhipu / bocha / tavily / brave / grok / searxng）。空字符串表示还没选，不能搜索
     search_service: str = ""
     #: 改写所选搜索服务的地址（SearXNG 必须填）；空字符串用默认地址
     search_base_url: str = ""
@@ -292,6 +292,12 @@ class WebSection(_Section):
     max_reads_per_day: int = Field(default=30, ge=0, le=500)
     #: 每次搜索之前先在窗口里问用户同不同意
     confirm_before_search: bool = False
+    #: 她能不能搜 X（推特）上的帖子（用 Grok，要 xAI 的密钥；和上面选哪家搜索服务无关）。按取回的帖子条数收费，所以默认关
+    search_x_posts: bool = False
+    #: 每天最多搜几次 X（也算进上面每天的搜索次数）
+    max_x_searches_per_day: int = Field(default=5, ge=0, le=100)
+    #: 「Grok 搜索」和搜 X 用哪个 Grok 模型
+    grok_model: str = Field(default="grok-4.7", min_length=1, max_length=100)
     #: 打开网页、调用搜索服务时最多等几秒
     timeout_seconds: float = Field(default=20.0, ge=5.0, le=120.0)
     #: 一个网页最多读多少 KB（超过只用前面的部分）
@@ -481,14 +487,20 @@ class ScreenSection(_Section):
     只有用户能打开（托盘菜单或设置页里「给她看屏幕」→ 圈一块区域 / 选一个窗口），她自己不能开。
     开着时每隔一段截一张用户选的那一块，缩小后交给「看图」模型描述，她看到的只是描述。截图只在内存里，用完就丢。"""
 
-    #: 多久看一眼（秒）
-    interval_seconds: float = Field(default=60.0, ge=20.0, le=1800.0)
+    #: 多久看一眼（秒，可以带小数）。1.31.0 起 0.1–60（用户定的「0-60秒自己输入」），以前是 20–1800
+    interval_seconds: float = Field(default=60.0, ge=0.1, le=60.0)
     #: 画面和上一眼几乎一样时跳过（不花钱）
     skip_unchanged: bool = True
     #: 每天最多看几眼（每一眼是「看图」模型的一次调用）
     max_looks_per_day: int = Field(default=200, ge=1, le=2000)
     #: 一次最长看多少分钟，到了自己停
     max_minutes: float = Field(default=60.0, ge=1.0, le=720.0)
+
+    @field_validator("interval_seconds", mode="before")
+    @classmethod
+    def _old_long_intervals(cls, value):
+        """1.31.0 以前能存到 1800 秒：超过 60 的按 60，别让整份设置作废。"""
+        return 60.0 if isinstance(value, int | float) and value > 60 else value
 
 
 class InterfaceSection(_Section):

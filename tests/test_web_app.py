@@ -164,6 +164,29 @@ def test_refused_search_is_reported_to_her(make_app, tmp_path, wait_until, fake_
     assert "web_search：被拒绝" in request_text(provider) and "隐私" in request_text(provider)
 
 
+def test_she_asks_for_x_posts(make_app, tmp_path, wait_until, fake_server):
+    """她写 where=x：经过动作执行器走到 Grok，结果标明是 X 上的帖子，下一轮告诉她。"""
+    app = make_app(settings_at(tmp_path))
+    connect(app, fake_server, ScriptedProvider())
+    app.web_settings = app.web_settings.model_copy(update={"search_service": "grok", "search_x_posts": True})
+    app.web._secrets = {"XAI_API_KEY": "xai-test-key"}.get
+    post = {"title": "@tea", "url": "https://x.com/tea/status/123", "snippet": "[测试] 今天的龙井真好喝", "date": ""}
+    fake_server.add(Reply(body={
+        "status": "completed", "citations": ["https://x.com/i/status/123"],
+        "output": [{"type": "message", "content": [
+            {"type": "output_text", "text": json.dumps({"results": [post]}, ensure_ascii=False)}]}],
+    }))
+    provider = ScriptedProvider(decision(act("web_search", query="龙井", where="x")), decision(say("[测试] 好")))
+    app.runner.set_provider(provider)
+    send(app, "[测试] 大家怎么说龙井")
+    assert wait_until(lambda: len(app.conversation.finished_turns()) == 1 and settled(app))
+    assert app.conversation.finished_turns()[0].results[0].ok
+    assert fake_server.received[0].body["tools"] == [{"type": "x_search"}]
+    send(app, "[测试] 怎么样")
+    assert wait_until(lambda: len(provider.requests) == 2 and settled(app))
+    assert "今天的龙井真好喝" in request_text(provider) and "陌生人" in request_text(provider)
+
+
 def test_web_settings_page(make_app, tmp_path, wait_until, fake_server):
     app = make_app(settings_at(tmp_path))
     app.open_settings()
@@ -197,10 +220,20 @@ def test_web_settings_page(make_app, tmp_path, wait_until, fake_server):
     assert wait_until(lambda: "能用" in page.test_result.text() or "没有成功" in page.test_result.text())
     assert "拿到 1 条" in page.test_result.text()
     assert app.web.usage() == (0, 0)
+    # 搜 X 上的帖子：没有密钥时打不开；密钥在这里填，和上面的「Grok 搜索」是同一个
+    page.x_box.setChecked(True)
+    assert not page.save_settings() and "xAI" in page.save_state.text()
+    page.x_key_edit.setText("xai-test-0123456789")
+    assert page.save_x_key() and page.service_box.currentData() == "searxng"
+    assert "6789" in page.x_key_state.text()
+    assert "已有密钥" in page.service_box.itemText(page.service_box.findData("grok"))
+    page.x_searches_box.setValue(2)
+    assert page.save_settings()
+    assert app.web_settings.search_x_posts and app.web_settings.max_x_searches_per_day == 2
     # 上网记录出现在页面上
     app.web._log("search", "[测试] 茶", "[测试] 目的", "ok", "1 条结果", counted=True)
     assert page.table.rowCount() == 1 and page.table.item(0, 2).text() == "[测试] 茶"
-    assert "今天搜索 1/7 次" in page.usage_label.text()
+    assert "今天搜索 1/7 次（其中 X 0/2 次）" in page.usage_label.text()
 
 
 def test_settings_survive_a_restart(make_app, tmp_path):

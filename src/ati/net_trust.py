@@ -1,6 +1,6 @@
 """联网时用操作系统自己的证书校验（1.14.1）。
 
-用户 2026-12-07：她读 citeseerx.ist.psu.edu 时报「证书校验失败（unable to get issuer certificate）」。
+部分 HTTPS 请求会报「证书校验失败（unable to get issuer certificate）」。
 Windows 只预装一部分根证书，其余的在用到时才从网上下载；浏览器用 Windows 自己的校验，缺了会去下；
 Python 只读 Windows 里已经存好的证书，缺了就报错。truststore 让 Python 改用系统的校验
 （Windows 的 CryptoAPI、macOS 的 Security 框架、Linux 的系统证书），和浏览器一样。

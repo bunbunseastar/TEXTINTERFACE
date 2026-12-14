@@ -29,8 +29,9 @@ import datetime as dt
 import json
 import logging
 import math
+import sqlite3
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -196,6 +197,15 @@ _SHOWN_ACTIONS = _INTERACTIVE_ACTIONS + tuple(KEPT_RESULTS) + ("set_font_size", 
 _SHOWN_SQL = ", ".join(f"'{name}'" for name in _SHOWN_ACTIONS)
 #: 一条话也没有时，放回窗口的东西从这几种动作里取
 _WINDOW_CONTENT_SQL = ", ".join(f"'{name}'" for name in _INTERACTIVE_ACTIONS + ("shout",))
+
+
+def _day_range(day: str) -> tuple[float, float]:
+    """本地日期 YYYY-MM-DD → 那一天从几点到几点（时间戳）。按范围查能用上时间的索引，不用把每一行都换算成日期。"""
+    try:
+        start = dt.datetime.fromisoformat(day)
+    except ValueError:
+        return 0.0, 0.0
+    return start.timestamp(), (start + dt.timedelta(days=1)).timestamp()
 
 
 def _message_item(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -468,9 +478,9 @@ class MemoryStore:
         messages = self.messages_on(day)
         actions = [
             dict(row) for row in self.conn.execute(
-                "SELECT * FROM action_history WHERE date(at, 'unixepoch', 'localtime') = ? "
+                "SELECT * FROM action_history WHERE at >= ? AND at < ? "
                 f"AND action IN ({_SHOWN_SQL}) AND status = 'ok' ORDER BY id",
-                (day,),
+                _day_range(day),
             )
         ]
         return self._timeline(messages, actions, heard=heard, day=day if heard else None)
@@ -493,22 +503,35 @@ class MemoryStore:
         if heard and day is not None:
             # 她只听到、没有说话的那几轮（聊够了以后对方说的、旁听到的）：也要显示出来
             for row in self.conn.execute(
-                "SELECT id, at FROM events WHERE date(at, 'unixepoch', 'localtime') = ? AND details LIKE '%听到：%'", (day,)
+                "SELECT id, at FROM events WHERE at >= ? AND at < ? AND details LIKE '%听到：%'", _day_range(day)
             ):
                 rounds.setdefault(row["id"], {"at": row["at"], "messages": [], "actions": []})
+        # 每一轮的动作、听到的话一次取出来（以前一轮查一次，聊得多的一天要查几百次）
+        turns = [key for key in rounds if isinstance(key, int)]
+        history: dict[int, list[sqlite3.Row]] = {}
+        for row in self._rows_in("SELECT event_id, id, at, action, params, status, code FROM action_history "
+                                 "WHERE event_id IN ({}) ORDER BY id", turns):
+            history.setdefault(row["event_id"], []).append(row)
+        told = {row["id"]: row for row in self._rows_in("SELECT id, at, details FROM events WHERE id IN ({})", turns)
+                } if heard else {}
         items: list[dict[str, Any]] = []
         style: dict[str, Any] = {"font_size": None, "color": None}
         for key, entry in sorted(rounds.items(), key=lambda pair: (pair[1]["at"], str(pair[0]))):
-            if heard and isinstance(key, int):
-                items += self._heard_items(key)
-            items += self._round_items(key, entry["messages"], set(entry["actions"]), style)
+            if key in told:
+                items += self._heard_items(told[key])
+            items += self._round_items(
+                history.get(key, []) if isinstance(key, int) else None, entry["messages"], set(entry["actions"]), style
+            )
         return items
 
-    def _heard_items(self, event_id: int) -> list[dict[str, Any]]:
+    def _rows_in(self, sql: str, keys: list[int]) -> Iterator[sqlite3.Row]:
+        """sql 里的 {} 换成一批编号，分批查（SQLite 一次能带的编号有上限）。"""
+        for start in range(0, len(keys), 500):
+            part = keys[start:start + 500]
+            yield from self.conn.execute(sql.format(",".join("?" * len(part))), part)
+
+    def _heard_items(self, row: sqlite3.Row) -> list[dict[str, Any]]:
         """这一轮她听到的话（事件说明里「听到：……」那几条）。"""
-        row = self.conn.execute("SELECT at, details FROM events WHERE id = ?", (event_id,)).fetchone()
-        if row is None:
-            return []
         try:
             details = json.loads(row["details"] or "[]")
         except ValueError:
@@ -519,18 +542,16 @@ class MemoryStore:
         ]
 
     def _round_items(
-        self, event_id: Any, messages: list[dict[str, Any]], wanted: set[int], style: dict[str, Any] | None = None
+        self, history: list[sqlite3.Row] | None, messages: list[dict[str, Any]], wanted: set[int],
+        style: dict[str, Any] | None = None
     ) -> list[dict[str, Any]]:
         """一轮里的东西按顺序排好：用户的话在前，然后按她的动作顺序排她的话、选项、图、窗口动作。
+        history：这一轮的全部动作；None 表示不属于哪一轮，只取 wanted 里的那几个动作。
         style：她现在的字号和颜色（一天里一轮一轮往下推）。"""
         style = style if style is not None else {"font_size": None, "color": None}
         items = [_message_item(row) for row in messages if row["role"] == "user"]
         said = [row for row in messages if row["role"] != "user"]
-        if isinstance(event_id, int):
-            history = self.conn.execute(
-                "SELECT id, at, action, params, status, code FROM action_history WHERE event_id = ? ORDER BY id", (event_id,)
-            ).fetchall()
-        else:
+        if history is None:
             history = self.conn.execute(
                 "SELECT id, at, action, params, status, code FROM action_history WHERE id IN (%s)" % ",".join("?" * len(wanted)),
                 tuple(wanted),
@@ -571,7 +592,7 @@ class MemoryStore:
     def messages_on(self, day: str) -> list[dict[str, Any]]:
         """某一天（本地日期 YYYY-MM-DD）的全部聊天记录，按时间顺序。"""
         rows = self.conn.execute(
-            "SELECT * FROM messages WHERE date(at, 'unixepoch', 'localtime') = ? ORDER BY at, id", (day,)
+            "SELECT * FROM messages WHERE at >= ? AND at < ? ORDER BY at, id", _day_range(day)
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -986,6 +1007,19 @@ class MemoryStore:
             for row in rows
         ]
 
+    def links_by_memory(self, memory_ids: Iterable[int]) -> dict[int, list[dict[str, Any]]]:
+        """很多条记忆的连线一次取出来：编号 → links_of 那样的清单，没有连线的不在里面。"""
+        wanted = set(memory_ids)
+        found: dict[int, list[dict[str, Any]]] = {}
+        for row in self.conn.execute("SELECT a, b, relation, weight FROM memory_links"):
+            for own, other, direction in ((row["a"], row["b"], "out"), (row["b"], row["a"], "in")):
+                if own in wanted:
+                    found.setdefault(int(own), []).append({
+                        "other": int(other), "relation": row["relation"], "weight": float(row["weight"]),
+                        "direction": direction,
+                    })
+        return found
+
     def link_count(self) -> int:
         return int(self.conn.execute("SELECT count(*) FROM memory_links").fetchone()[0])
 
@@ -1301,12 +1335,13 @@ class MemoryStore:
         )
         return int(cursor.lastrowid)
 
-    def web_used_today(self, kind: str) -> int:
-        """今天（本地日期）真的发出去了几次搜索 / 读了几个网页。"""
+    def web_used_today(self, kind: str, service: str | None = None) -> int:
+        """今天（本地日期）真的发出去了几次搜索 / 读了几个网页。service：只数这一家的。"""
         now = dt.datetime.fromtimestamp(self._clock())
         start = dt.datetime(now.year, now.month, now.day).timestamp()
         row = self.conn.execute(
-            "SELECT count(*) FROM web_log WHERE kind = ? AND counted = 1 AND at >= ?", (kind, start)
+            "SELECT count(*) FROM web_log WHERE kind = ? AND counted = 1 AND at >= ? AND (? IS NULL OR service = ?)",
+            (kind, start, service, service),
         ).fetchone()
         return int(row[0])
 

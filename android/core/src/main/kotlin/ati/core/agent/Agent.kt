@@ -63,6 +63,11 @@ data class AgentConfig(
     /** 从第一条消息算起最多等这么久（秒）：用户一直在打字也不再等下去 */
     val maxReplyDelaySeconds: Double = 60.0,
 ) {
+    companion object {
+        // 手机不为下一句固定等三秒。已经在等模型时，长时间以后的新话排到下一轮，不再无限打断。
+        fun phone() = AgentConfig(replyDelaySeconds = 0.4, maxReplyDelaySeconds = 1.2)
+    }
+
     init {
         require(maxRetries in 0..5) { "maxRetries 要在 0 到 5 之间" }
         require(retryBackoffSeconds in 0.0..60.0) { "retryBackoffSeconds 要在 0 到 60 之间" }
@@ -119,6 +124,9 @@ class Agent(
 
     /** 她收到了一条用户消息（睡着时收着的那些，醒来交给她时才算）。情绪服务用它知道「有人来找她了」。 */
     var userInput: (() -> Unit)? = null
+
+    /** 仅查询本轮同步状态；网络收发始终由联通服务在后台进行。 */
+    var waitingForDesktop: () -> Boolean = { false }
 
     /** 用户拿了一样东西给她看（没附话的那种；附了话的算一条用户消息）。没设时用 [userInput]。 */
     var userShowed: (() -> Unit)? = null
@@ -508,6 +516,15 @@ class Agent(
             return
         }
 
+        // 先用合并短消息的时间同步。慢网络至多等到首条输入后 1 秒，不延长连发上限。
+        if (pending.isNotEmpty() && waitingForDesktop()) {
+            val elapsed = main.nowMs() - checkNotNull(firstPendingAt)
+            val left = minOf(1000L, (config.maxReplyDelaySeconds * 1000).toLong()) - elapsed
+            if (left > 0) {
+                startReplyTimer(minOf(left, 40L))
+                return
+            }
+        }
         val history = conversation.finishedTurns()
         val current: Turn
         if (pending.isNotEmpty()) {
@@ -541,12 +558,16 @@ class Agent(
         reminded = false
         beforeReminder = null
         setState(AgentState.THINKING)
+        val started = main.nowMs()
         val request = try {
             builder.build(current, history, buildObservation(body, executor.permissions))
         } catch (error: Exception) {
             log.error("第 ${current.number} 轮：组装给模型的内容时出错", error)
             failTurn(FAILURE_MODEL_ERROR, noticeFor(current, "build", MODEL_ERROR_NOTICE))
             return
+        }
+        if (current.event == EVENT_USER_MESSAGE) {
+            log.info("第 ${current.number} 轮：收消息到开始准备 ${started - (turnFirstAt ?: started)} 毫秒，准备对话 ${main.nowMs() - started} 毫秒")
         }
         baseRequest = request
         send(request)
@@ -628,6 +649,7 @@ class Agent(
                 "（第 $attempts/$maxAttempts 次，${request.messages.size} 条消息，${request.messages.sumOf { it.content.length }} 个字符）"
         )
         for (listener in listeners.toList()) listener.requestSent(current)
+        val submittedAt = main.nowMs()
         val token = runner.submit(
             provider,
             request,
@@ -635,6 +657,7 @@ class Agent(
                 if (awaiting == serial) {
                     awaiting = 0
                     inFlight = null
+                    log.info("第 ${current.number} 轮：等模型返回 ${main.nowMs() - submittedAt} 毫秒")
                     onResponse(response)
                 }
             },

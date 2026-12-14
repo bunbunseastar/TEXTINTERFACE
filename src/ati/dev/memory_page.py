@@ -482,6 +482,7 @@ class MemoryPage(QWidget):
         _text, statuses = FILTERS[max(0, self.filter.currentIndex())]
         selected = self.selected_memory_id()
         rows = self._store.memories(statuses=statuses, limit=MEMORY_ROWS)
+        links = self._store.links_by_memory([row["id"] for row in rows])
         with filling(self.memory_table):
             self.memory_table.setRowCount(len(rows))
             now = time.time()
@@ -502,7 +503,7 @@ class MemoryPage(QWidget):
                     describe_strength(retention(row, now), bool(row["blurred_at"])),
                     _emotion(row),
                 )
-                tip = self._memory_tooltip(row)
+                tip = self._memory_tooltip(row, links.get(row["id"], []))
                 for column, value in enumerate(values):
                     item = QTableWidgetItem(value)
                     item.setData(Qt.ItemDataRole.UserRole, row["id"])
@@ -595,13 +596,13 @@ class MemoryPage(QWidget):
         self.semantic_status.setText("\n".join(lines))
         self.rebuild_button.setEnabled(not status.syncing)
 
-    def _memory_tooltip(self, row: dict) -> str:
+    def _memory_tooltip(self, row: dict, links: list[dict]) -> str:
         lines = []
         if row["gist"]:
             lines.append(f"大意：{row['gist']}" + ("（她现在只记得这个）" if row["blurred_at"] else ""))
         elif row["blurred_at"]:
             lines.append("模糊了，但还没有大意（下次睡觉时补上）")
-        for link in self._store.links_of(row["id"]):
+        for link in links:
             relation = LINK_RELATIONS.get(link["relation"], link["relation"])
             lines.append(f"{relation}：#{link['other']}")
         return "\n".join(lines)

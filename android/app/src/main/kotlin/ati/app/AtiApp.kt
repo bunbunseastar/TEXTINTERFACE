@@ -25,6 +25,7 @@ import java.io.File
  * 同时打一份到安卓的系统日志，连着电脑调试时能看到。
  */
 class AtiApp : Application() {
+    internal val desktopLink by lazy { DesktopLink(this) }
 
     lateinit var logs: Logs
         private set

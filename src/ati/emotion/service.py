@@ -174,6 +174,7 @@ class EmotionService(QObject):
         self.tendencies: dict[str, str] = {}
         #: 已经按时间算过、但变化太小没有记下的状态
         self._state = self._logged
+        self.user_reset = None
         #: 说了几段话、精力已经扣了、还没记进哪一行（下一行的原因里带上）
         self._unlogged_speech = 0
         #: 一直在慢慢变、没有单独记一行的事（见 nudge 的 quiet），下一次按时间记的那行里带上
@@ -258,6 +259,15 @@ class EmotionService(QObject):
         """按经过的时间算好的现在的状态（不记录）。"""
         return drift(self._state, self._clock() if now is None else now, self.rest())
 
+    def follow(self, values) -> None:
+        now = self._clock()
+        target = EmotionState(*values[:3], at=now, feelings=tuple(values[3:])).clamped()
+        self._state = target
+        if target.distance(self._logged) >= 1 or now - self._logged.at >= 300:
+            self._record("event", "接续手机上的心情", self._logged, target)
+        else:
+            self.changed.emit()
+
     def quiet_for(self, now: float | None = None) -> float:
         """这次运行里，用户多久没理她了（消息、点选项、动窗口都算理）。这次启动以来没理过，就从启动算起。"""
         now = self._clock() if now is None else now
@@ -317,6 +327,9 @@ class EmotionService(QObject):
             self._state = apply_rule(self._settled(), RULES["user_chatting"])
             return
         self._event(["user_message"], "用户发来消息")
+
+    def on_sent_away(self, name: str, *, close: bool) -> None:
+        self._event(["sent_away_hurt" if close else "sent_away_angry"], f"{name}没问你就关了你的窗口")
 
     def on_pin_undone(self, times: int) -> None:
         """她设的置顶被用户取消了（1.12.6）。times：连续第几次（最多算三次）。"""
@@ -418,6 +431,8 @@ class EmotionService(QObject):
         before = self._settled()
         after = EmotionState(0.0, energy_baseline(before.at), 0.0, before.at)  # 各种情绪也回到基线
         self._commit("user", "用户在设置里让你回到平静", before, after, force=True)
+        if self.user_reset:
+            self.user_reset()
 
     def _event(self, keys: list[str], cause: str) -> None:
         before = self._settled()

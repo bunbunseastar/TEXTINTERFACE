@@ -285,6 +285,14 @@ class EmotionService(
     fun current(now: Double = clock()): EmotionState = drift(state, now, rest(), zone())
 
     /** 这次运行里，用户多久没理她了（消息、动窗口都算理）。这次启动以来没理过，就从启动算起。 */
+    fun follow(values: List<Double>) {
+        val target = EmotionState(values[0], values[1], values[2], clock(), values.drop(3)).clamped()
+        state = target
+        if (target.distance(logged) >= 1 || target.at - logged.at >= 300) {
+            record("event", "接续电脑上的心情", logged, target)
+        } else changed()
+    }
+
     fun quietFor(now: Double = clock()): Double = maxOf(0.0, now - maxOf(startedAt, lastAttentionAt ?: 0.0))
 
     /** 按经过的时间算一遍；和上一次记下的差得够多就记一行。 */
@@ -401,10 +409,12 @@ class EmotionService(
     }
 
     /** 用户在情绪页里让她回到平静：心情 0、无聊 0，精力回到这个时间的基准，各种情绪回到基线。 */
+    var userReset: (() -> Unit)? = null
     fun reset() {
         val before = settled()
         val after = EmotionState(0.0, energyBaseline(before.at, zone()), 0.0, before.at)
         commit("user", "用户在设置里让你回到平静", before, after, force = true)
+        userReset?.invoke()
     }
 
     private fun event(key: String, cause: String) {

@@ -103,7 +103,15 @@ class MotionPage(QWidget):
         self._timer = QTimer(self)
         self._timer.setInterval(REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
-        self._timer.start()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        super().showEvent(event)
+        self.refresh()
+        self._timer.start()  # 看得见时才定时刷新
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._timer.stop()
 
     def load(self, section: MotionSection) -> None:
         self.enabled_box.setChecked(section.enabled)

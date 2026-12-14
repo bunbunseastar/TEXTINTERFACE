@@ -168,6 +168,8 @@ data class LlmRequest(
     val schemaName: String = "decision",
     /** 只用于日志和测试后端的附加信息，不会发送给真实模型 */
     val trace: Map<String, String> = emptyMap(),
+    /** 用户正在等这条回复。自主唤醒、看图和记忆整理不走快速回复。 */
+    val userReply: Boolean = false,
 ) {
     init {
         require(messages.isNotEmpty()) { "messages 不能是空的" }

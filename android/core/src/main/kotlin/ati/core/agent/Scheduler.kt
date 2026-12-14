@@ -176,6 +176,7 @@ class Scheduler(
         private set
 
     private val listeners = ArrayList<Listener>()
+    var linkGate: () -> String? = { null }
     private var closed = false
 
     private var timer: Cancellable? = null
@@ -264,7 +265,15 @@ class Scheduler(
         val budget = settings.dailyCallBudget
         if (budget > 0 && callsToday >= budget) return BLOCK_BUDGET
         if (!ignoreHidden && !mayReappear() && body.windowController.state().hiddenByUser) return BLOCK_HIDDEN
-        return null
+        return linkGate()
+    }
+
+    fun followWake(at: Long) {
+        val wait = at - wallClockMs()
+        if (!closed && !body.isPaused && settings.enabled && wait > 0 &&
+            (timer == null || kotlin.math.abs((nextWakeAt ?: 0L) - main.nowMs() - wait) > 1000)) {
+            schedule(wait, "接续电脑上安排的唤醒。")
+        }
     }
 
     fun status(): AutonomyStatus {
@@ -661,6 +670,10 @@ class Scheduler(
     }
 
     private fun onBlocked(reason: String) {
+        if (reason == linkGate()) {
+            schedule(15000, "等待电脑的自主活动，断开后接续。")
+            return
+        }
         log.info("到了唤醒时间，但没有唤醒：$reason")
         for (listener in listeners.toList()) listener.wakeBlocked(reason)
         stopTimer()

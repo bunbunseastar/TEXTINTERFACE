@@ -175,6 +175,7 @@ class MemoryService:
         self._current_turn = current_turn
         self._clock = clock
         #: 这次运行里已经提前登记过事件的轮：轮的编号 → 事件 ID
+        self.other_body = None
         self._event_ids: dict[int, int] = {}
         #: 最近保存过的几轮：(轮的编号, 开始的时间) → 事件 ID。情绪这些在一轮保存之后才来问「这一轮是哪个事件」；
         #: 1.19.2 之前保存完就不记得了，再问会另外登记一个空的事件——每一轮都多出一件空的事，
@@ -295,6 +296,10 @@ class MemoryService:
                     via=via_text(row),
                 )
             )
+        if self.other_body:
+            for at, role, text in self.other_body(query, limit):
+                pos = max(0, text.find(query) - 100)
+                messages.append({"at": at/1000, "role": role, "text": "【手机上的经历】" + text[pos:pos+800]})
         return RecallData(
             memories=recalled,
             messages=[

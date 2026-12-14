@@ -1,5 +1,26 @@
 # 版本变更记录 / Changelog
 
+## [1.35.0] · 同住者和关系网 / Visits and relationships
+
+- 主角色可以自己叫来、送走同住者。你关掉第二个窗口后，她还能叫回一次。再次关闭后，需手动叫来。被送走的角色会记得这件事，也会有情绪。
+- 「设置 → 关系网」分别显示两位角色对你和彼此的亲近、信任和变化原因。可单独纠正，即使同住者暂时不在。
+- 开放 L8 的角色能把对方拉向自己。暂停、拖窗口或中途换人会中止动作。
+
+English: the primary character can invite or dismiss a housemate. Each character remembers her own closeness and trust, which you can inspect and correct. L8 adds pulling the other window closer.
+
+## [1.33.0–1.34.1] · 手机联通 / Android pairing
+
+- 同一家庭网络里，电脑「设置 → 手机联通」和安卓「连接电脑」可以配对。两端分开时各自运行，重连后补齐文字和有效记忆；手机还会收到电脑日记。取消了最初 100 条的上限。
+- 联通时共用情绪、睡眠和下一次自主唤醒，最近互动端负责自主活动。改进两端轮流聊天时的接话顺序。推荐使用电脑 1.35.0 和手机 0.12.3。
+
+English: pair with Android on a trusted local network to resume conversations, sync memories and continue sleep, emotion and autonomous activity across devices.
+
+## [1.29.3–1.32.0] · 桌面改进 / Desktop improvements
+
+- 修正悄悄话期间自主发言的旁听范围；增加 Grok 和 X 搜索选项；屏幕分享间隔可以填小数；打开设置时只加载当前页，不再闪出多个窗口。
+
+English: private turns stay private, Grok and X search are available, screen sharing supports fractional intervals, and Settings loads pages on demand.
+
 ## [1.29.2] · 图文教程 / Illustrated tutorial
 
 - 新增：给第一次用的人的图文教程 `docs/TUTORIAL.md`：从下载、填密钥、第一次说话，到换成自己的角色、叫第二个角色、出问题时看哪里，13 步，每步配程序窗口的截图。程序里也能打开：右键托盘图标 →「使用教程」（用浏览器打开程序自带的那一份）。

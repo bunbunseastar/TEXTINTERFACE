@@ -317,6 +317,7 @@ def test_learning_page(make_app, tmp_path, wait_until, fake_server):
     app.open_settings()
     page = app.learning_page
     assert page is not None and "她在学什么" in app.settings_window.page_titles()
+    app.settings_window.show_page(page)  # 藏着的页不跟着刷新（1.32.0），切过去再看
     page.paused_box.setChecked(True)
     page.sessions_box.setValue(4)
     assert page.save_settings()

@@ -251,12 +251,12 @@ class PersonaPage(QWidget):
             self.call_button.setEnabled(selected is not None and selected not in (self.current, companion))
             self.send_back_button.setEnabled(companion is not None)
             if companion is None:
-                self.companion_label.setText("可以让另一个人设也来：选中她，点「让她也来」，她会另开一个窗口。")
+                self.companion_label.setText("选中另一个人设，点「让她也来」。以后主角色想见她时，也能自己叫她来。")
             else:
                 persona = self._persona_of(companion)
                 name = persona.name if persona and persona.name else companion
                 self.companion_label.setText(
-                    f"「{name}」也在。她的设置在托盘菜单「{name}」→「设置」里；关掉她的窗口或点「让她回去」就回到只有一个角色。"
+                    f"「{name}」也在。她的设置在托盘菜单「{name}」→「设置」里。你关掉她的窗口或让她回去后，主角色最多能再叫她回来一次。"
                 )
 
     # ---- 操作 ----

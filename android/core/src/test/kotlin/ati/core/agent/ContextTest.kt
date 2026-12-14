@@ -54,6 +54,14 @@ class ConversationTest {
 }
 
 class ContextTest {
+    @Test
+    fun 只有回复用户文字时要求快速响应() {
+        val b = builder()
+        assertTrue(build(b, permissions(), "刚才呢").userReply)
+        val wake = conversation.begin(EVENT_SCHEDULED_WAKE)
+        assertFalse(b.build(wake, emptyList(), emptyMap()).userReply)
+    }
+
     private var wall = START
     private val registry = buildDefaultRegistry()
     private val body = TerminalBody().also { it.windowController = FakeWindow() }

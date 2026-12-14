@@ -40,6 +40,7 @@ data class ApiOptions(
     val extraBody: Map<String, Any?> = emptyMap(),
     /** 除了本机地址以外，还允许哪些主机不走加密连接（只给调试用，正式的一律要 https）。 */
     val insecureHosts: Set<String> = emptySet(),
+    val fastReplies: Boolean = false,
 ) {
     init {
         checkBaseUrl(baseUrl, insecureHosts)
@@ -169,6 +170,9 @@ class ApiProvider(
         body["model"] = model
         body["messages"] = request.messages.map { mapOf("role" to it.role.wire, "content" to wireContent(it)) }
         body["stream"] = false
+        val fast = request.userReply && options.fastReplies
+        // Google 兼容接口：3.8 Flash 最低是 low，不支持 minimal。保留明确指定的参数。
+        if (fast) body.putIfAbsent("reasoning_effort", "low")
         (request.temperature ?: options.temperature)?.let { body["temperature"] = it }
         (request.maxTokens ?: options.maxTokens)?.let { body[options.maxTokensField] = it }
 
@@ -207,6 +211,11 @@ class ApiProvider(
             cancel = cancel,
             secrets = secrets,
             deadlineSeconds = options.timeoutSeconds,
+            connectLimitMs = if (fast) 10_000 else null,
+            onTiming = if (request.userReply && log != null) { timing ->
+                val modeName = if (fast) "快速回复" else "常规回复"
+                log.info("$modeName · $timing")
+            } else null,
         )
 
         val choice = (data["choices"] as? List<*>)?.firstOrNull() as? Map<*, *>

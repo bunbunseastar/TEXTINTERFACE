@@ -207,6 +207,8 @@
     <string name="model_name_label">模型名称</string>
     <string name="model_name_note">照这一家文档里写的名字填。不知道有哪些：填好密钥，点「试一下能不能连上」，会列出来。</string>
     <string name="model_name_hint">模型名称</string>
+    <string name="model_fast_replies">快速回复</string>
+    <string name="model_fast_note">你发消息时，让 Gemini 3.8 Flash 用较低的思考强度。复杂问题需要多想时可取消勾选，再点「保存并使用」。不影响记忆整理和自主活动。</string>
     <string name="model_key_label">密钥</string>
     <string name="model_key_saved">已经存了密钥（不显示）。要换一个就在下面填新的。</string>
     <string name="model_key_broken">存着的密钥读不出来了（可能是系统清过数据），请重新填。</string>

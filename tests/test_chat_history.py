@@ -232,7 +232,7 @@ def test_choices_nobody_clicked_and_a_broken_picture(qapp, tmp_path):
 
 
 def test_chat_keeps_her_size_color_and_window_moves(qapp, tmp_path):
-    """1.12.8，用户：「聊天记录里还想保留她的字号，颜色，以及窗口动作（晃动，放大缩小，调透明度）」。"""
+    """1.12.8，还原当时的字号、颜色和消息顺序。"""
     from ati.actions import ActionResult
     from ati.core.protocol import parse_model_output
     from ati.dev.chat_page import render_chat

@@ -257,14 +257,16 @@ class EmotionPage(QWidget):
         self.sleep_label = QLabel()
         self.sleep_label.setWordWrap(True)
         self.sleep_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.sleep_label.setVisible(slumber is not None)
+        if slumber is None:  # 还没有父窗口时不能 setVisible(True)：Windows 会给它单独弹一个小窗口，闪一下（1.32.0）
+            self.sleep_label.hide()
         side.addWidget(self.sleep_label)
         side.addStretch(1)
         self.reset_button = QPushButton("让她回到平静")
         self.reset_button.clicked.connect(self.reset)
         self.wake_button = QPushButton("叫醒她")
         self.wake_button.setToolTip("她自己去睡了的时候，把她叫醒（一定会醒）。")
-        self.wake_button.setVisible(slumber is not None)
+        if slumber is None:
+            self.wake_button.hide()
         self.wake_button.setEnabled(False)
         self.wake_button.clicked.connect(self._wake_clicked)
         buttons = QHBoxLayout()
@@ -333,10 +335,26 @@ class EmotionPage(QWidget):
         layout.addWidget(self.splitter, 1)
         self.setMinimumHeight(720)
 
-        service.changed.connect(self.refresh)
+        service.changed.connect(self._refresh_if_shown)
         if slumber is not None:
-            slumber.changed.connect(self.refresh)
+            slumber.changed.connect(self._refresh_if_shown)
         self.refresh()
+
+    def _refresh_if_shown(self) -> None:
+        """她的状态变了：这一页看得见才重填（藏着时等切过来再填，不在后台白忙）。"""
+        if self.isVisible():
+            self.refresh()
+        else:
+            self._stale = True
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt 的名字
+        super().showEvent(event)
+        if self._stale:
+            self.refresh()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        super().hideEvent(event)
+        self._stale = True  # 精力、无聊会随时间变：下次切过来重新填
 
     def selected_day(self) -> dt.date:
         return self.date_edit.date().toPython()
@@ -345,6 +363,7 @@ class EmotionPage(QWidget):
         self.date_edit.setDate(self.date_edit.date().addDays(days))
 
     def refresh(self) -> None:
+        self._stale = False
         state = self.service.current()
         self.mood_gauge.set_value(state.mood, signed(state.mood))
         self.energy_gauge.set_value(state.energy, str(round(state.energy)))

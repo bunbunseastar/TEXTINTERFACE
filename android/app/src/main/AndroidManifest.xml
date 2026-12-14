@@ -46,6 +46,9 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".DesktopActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 动作测试页：只能从主界面进，别的应用打不开。 -->
         <activity
             android:name=".ActionTestActivity"

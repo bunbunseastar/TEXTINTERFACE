@@ -1,7 +1,6 @@
 """真的睡觉（1.15.0）。
 
-用户：「疲惫的时候去睡觉是真的可以睡……想要她说去睡了的几个小时里跟她讲话她可以不回，摇窗口或者按着好几次才会醒，
-醒了有概率接着睡。睡觉时间不固定，只由她自己说，掉疲劳值（精力恢复）也比人类快，不需要固定8小时。」
+睡眠期间先收下留言，醒来再处理。
 
 和 P10 的「睡一觉」（ati.memory.sleep，每天一次整理记忆、写日记）不是一回事：那个是后台的整理，她照样醒着；
 这里是她自己用 go_to_sleep 动作说「我去睡了」，之后真的不理人：
@@ -86,8 +85,7 @@ GO_TO_SLEEP_DESCRIPTION = (
 )
 
 
-#: 她在话里说自己要去睡了，这一次的决定里却没有 go_to_sleep（1.19.1，用户：「她说去睡的时候没有真的用上那个工具，
-#: 所以就没有降低疲劳」）：程序把这件事告诉她，让她重新输出一次。睡不睡还是她自己定，程序不替她去睡。
+#: 她在话里说自己要去睡了，这一次的决定里却没有 go_to_sleep（1.19.1，仅口头表示去睡）：程序把这件事告诉她，让她重新输出一次。睡不睡还是她自己定，程序不替她去睡。
 ONLY_SAID_NOTE = (
     "（程序说明）你刚才这次输出还没有执行。里面的话说到你自己要去睡了，动作里却没有 go_to_sleep："
     "这样话说完你还是醒着的，困意不会掉，精力也不会回来。\n"
@@ -189,6 +187,7 @@ class Slumber(QObject):
         self._last_wake: tuple[float, str, bool] | None = None
         #: 醒来时另外要告诉她的事实：每个都是「怎么醒的 → 一句话或 None」。程序的别的部分往里加
         self.wake_notes: list[Callable[[str], str | None]] = []
+        self.transition = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._on_timer)
@@ -293,12 +292,32 @@ class Slumber(QObject):
         real = int(round(min(max(float(wanted), settings.min_minutes), settings.max_hours * 60.0)))
         clamped = minutes is not None and abs(real - minutes) >= 1.0
         self._since, self._until = now, now + real * 60.0
+        if self.transition:
+            self.transition(now, True)
         self._held, self._disturbed, self._noticed = [], [], False
         self._save()
         self._start_timer()
         log.info("她去睡了：打算睡 %d 分钟，到 %s", real, _clock_text(self._until))
         self.changed.emit()
         return real, self._until, clamped
+
+    def follow(self, since: float, until: float) -> None:
+        """沿用原定醒点，不能把已睡的时间再睡一遍；各自收着的留言仍由原窗口处理。"""
+        if until <= self._clock():
+            if not self.asleep:
+                return
+            if self._held:
+                self.wake("linked")
+                return
+            self._timer.stop()
+            self._since = self._until = None
+        else:
+            self._since, self._until = since, until
+            self._start_timer()
+        self._disturbed = []
+        self._noticed = False
+        self._save()
+        self.changed.emit()
 
     def _start_timer(self) -> None:
         if self._until is None:
@@ -378,6 +397,8 @@ class Slumber(QObject):
         self._since = self._until = None
         self._held, self._disturbed = [], []
         self._last_wake = (now, reason, early)
+        if self.transition and reason != "linked":
+            self.transition(until if reason == NATURAL else now, reason != NATURAL)
         self._save()
         self.emotion.on_woke(early=early, slept_seconds=slept)
         after = self.emotion.current(now)
@@ -403,6 +424,8 @@ class Slumber(QObject):
             lines.append("用户在托盘菜单里点了「叫醒她」，把你叫醒了。" + plan)
         elif reason == BY_ALARM:
             lines.append("你定的闹钟响了，把你叫醒了。" + plan)
+        elif reason == "linked":
+            lines.append("你已在手机上醒来，这是电脑上等你看的留言。")
         elif reason == BY_OTHER:
             what = " ".join(str(cause or "").split()).rstrip("。") or "有什么东西把你弄醒了"
             lines.append(f"你是被弄醒的：{what}。" + plan)

@@ -430,6 +430,21 @@ def _v12(conn: sqlite3.Connection) -> None:
     """)
 
 
+def _v13(conn: sqlite3.Connection) -> None:
+    run_script(conn, """
+        -- 只存这份记忆的主人对别人的感受。每次相处留一行，纠正也不覆盖当时的记录。
+        CREATE TABLE bond_history (
+            id INTEGER PRIMARY KEY, target TEXT NOT NULL, at REAL NOT NULL,
+            contacts INTEGER NOT NULL, closeness INTEGER NOT NULL CHECK(closeness BETWEEN -100 AND 100),
+            trust INTEGER NOT NULL CHECK(trust BETWEEN -100 AND 100),
+            source TEXT NOT NULL, reason TEXT NOT NULL
+        );
+        CREATE INDEX bond_latest ON bond_history(target, id);
+        CREATE INDEX bond_changes ON bond_history(target, id) WHERE reason <> '';
+        CREATE INDEX bond_corrections ON bond_history(target, at) WHERE source = 'owner';
+    """)
+
+
 #: 全部迁移，按版本从小到大。只能在末尾追加，不能修改已经发布的迁移。
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "第一版：事件、消息、动作、记忆、事项、状态", _v1),
@@ -444,6 +459,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(10, "操控电脑的记录和闹钟", _v10),
     Migration(11, "按事件取消息和动作的索引", _v11),
     Migration(12, "她对听过的歌的看法", _v12),
+    Migration(13, "关系网：各自的相处经历、亲近和信任", _v13),
 )
 
 

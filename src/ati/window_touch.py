@@ -196,6 +196,8 @@ def glide(
     milliseconds: int,
     done: Callable[[], None],
     interrupted: Callable[[], None],
+    *,
+    can_continue: Callable[[], bool] | None = None,
 ) -> Callable[[], None]:
     """几个窗口一起平滑地挪到各自的位置（先快后慢）。用户按住其中一个窗口拖时停下，调用 interrupted。
 
@@ -221,7 +223,7 @@ def glide(
         timer = None
         if stopped:
             return
-        if any(move.controller.user_is_moving() for move in moves):
+        if (can_continue is not None and not can_continue()) or any(move.controller.user_is_moving() for move in moves):
             interrupted()
             return
         progress = 1 - (1 - index / frames) ** 3
@@ -341,7 +343,8 @@ STICK_DESCRIPTION = (
 )
 UNSTICK_DESCRIPTION = "和她分开（你们的窗口贴在一起时）。你的窗口往外挪一点。没贴着时什么都不做。"
 DRAG_DESCRIPTION = (
-    "拉着她的窗口挪一段（dx、dy：往右、往下为正，单位像素）。一次能拉多远、多久能拉一次有上限，她的窗口不会出屏幕。她会知道。"
+    "拉她到你身边用 toward_me=true（不用算方向，靠到边上就停，不粘住）。"
+    "也可只指定 dx、dy 把她拉向别处，向右、向下为正，单位像素。距离和频率有上限，她会知道。"
 )
 
 
@@ -351,6 +354,7 @@ class BumpParams(ActionParams):
 
 
 class DragParams(ActionParams):
+    toward_me: bool = False
     #: 往右挪多少像素（负数往左）
     dx: int = Field(default=0, ge=-4000, le=4000)
     #: 往下挪多少像素（负数往上）
@@ -395,6 +399,15 @@ class _Scene:
     my_state: WindowState
     their_state: WindowState
 
+    def still_here(self) -> bool:
+        """下一帧之前再看一眼，不能接着动刚离开的窗口或把互动算给后来的人。"""
+        other = self.room.other(self.me)
+        if not other or other[1].window() is not self.theirs or other[1].touch_block():
+            return False
+        state = self.theirs.state()
+        return (state.visible and not state.minimized and not state.maximized
+                and not self.mine.user_is_moving() and not self.theirs.user_is_moving())
+
 
 def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[Room, str, object] | None]) -> None:
     """登记碰对方窗口的五个动作。room_of：她住的房间、她自己的 ID、她这一轮的编号；没有另一个角色时为 None。"""
@@ -423,7 +436,7 @@ def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[
     def interrupted(completion: Completion, release: Callable[[], None]) -> Callable[[], None]:
         def stop() -> None:
             release()
-            completion.fail(CODE_CANCELLED_BY_USER, "用户按住了窗口，停下了", "cancelled")
+            completion.fail(CODE_CANCELLED_BY_USER, "窗口状态变了，停下了", "cancelled")
 
         return stop
 
@@ -453,10 +466,10 @@ def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[
             cancel[0] = glide(ctx, [
                 Move(s.theirs, them, pushed, decoration_of(s.their_state)),
                 Move(s.mine, reach, back, decoration_of(s.my_state)),
-            ], PUSH_MS, finished, interrupted(completion, release))
+            ], PUSH_MS, finished, interrupted(completion, release), can_continue=s.still_here)
 
         cancel[0] = glide(ctx, [Move(s.mine, me_r, reach, decoration_of(s.my_state))], APPROACH_MS, second,
-                          interrupted(completion, release))
+                          interrupted(completion, release), can_continue=s.still_here)
         completion.on_cancel(lambda: (cancel[0](), release()))
 
     def squeeze(params: NoParams, ctx: ActionContext, completion: Completion) -> None:
@@ -485,10 +498,10 @@ def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[
             cancel[0] = glide(ctx, [
                 Move(s.theirs, them, pushed, decoration),
                 Move(s.mine, reach, follow, decoration_of(s.my_state)),
-            ], SQUEEZE_MS, finished, interrupted(completion, release))
+            ], SQUEEZE_MS, finished, interrupted(completion, release), can_continue=s.still_here)
 
         cancel[0] = glide(ctx, [Move(s.mine, me_r, reach, decoration_of(s.my_state))], APPROACH_MS, second,
-                          interrupted(completion, release))
+                          interrupted(completion, release), can_continue=s.still_here)
         completion.on_cancel(lambda: (cancel[0](), release()))
 
     def stick(params: NoParams, ctx: ActionContext, completion: Completion) -> None:
@@ -509,7 +522,7 @@ def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[
             completion.succeed(StickData(to=s.other_name, already=False, note=note))
 
         completion.on_cancel(glide(ctx, [Move(s.mine, me_r, reach, decoration_of(s.my_state))], STICK_MS, finished,
-                                   interrupted(completion, lambda: None)))
+                                   interrupted(completion, lambda: None), can_continue=s.still_here))
 
     def unstick(params: NoParams, ctx: ActionContext, completion: Completion) -> None:
         found = room_of()
@@ -535,23 +548,37 @@ def register_window_touch(registry: ActionRegistry, room_of: Callable[[], tuple[
         ))
 
     def drag(params: DragParams, ctx: ActionContext, completion: Completion) -> None:
+        if params.toward_me and (params.dx or params.dy):
+            raise ActionRejected("drag_direction", "拉到身边和指定方向选一种就好")
         s = scene(ctx, DRAG_OTHER_WINDOW)
         longest = s.room.settings.drag_px
+        them = Rect.of(s.their_state)
         dx, dy = params.dx, params.dy
+        if params.toward_me:
+            mine = Rect.of(s.my_state)
+            edge = contact(them, mine, *direction(them, mine))
+            dx, dy = edge.x - them.x, edge.y - them.y
         distance = math.hypot(dx, dy)
         if distance > longest:
-            dx, dy = round(dx * longest / distance), round(dy * longest / distance)
-        them = Rect.of(s.their_state)
+            dx, dy = int(dx * longest / distance), int(dy * longest / distance)
         target = keep_inside(them.moved(dx, dy), usable_area(s.theirs))
         moved = round(math.hypot(target.x - them.x, target.y - them.y))
+        if not moved:
+            completion.succeed(TouchData(to=s.other_name, note="她的窗口已经在这里了，没再拉动"))
+            return
+
+        def can_continue() -> bool:
+            return s.still_here() and ctx.permissions.is_enabled(DRAG_OTHER_WINDOW)
 
         def finished() -> None:
-            detail = f"{s.room.name_of(s.me)}拉着你的窗口挪了 {moved} 像素。"
+            how = "把你的窗口往她身边拉了" if params.toward_me else "拉着你的窗口挪了"
+            detail = f"{s.room.name_of(s.me)}{how} {moved} 像素。"
             note = s.room.touched(s.me, detail, s.turn, contact_kind=DRAG_OTHER_WINDOW)
             completion.succeed(TouchData(to=s.other_name, pushed=moved, note=note))
 
         completion.on_cancel(glide(ctx, [Move(s.theirs, them, target, decoration_of(s.their_state))], DRAG_MS, finished,
-                                   interrupted(completion, lambda: None)))
+                                   lambda: completion.fail(CODE_CANCELLED_BY_USER, "窗口状态变了，已停止拉拽", "cancelled"),
+                                   can_continue=can_continue))
 
     registry.register(ActionSpec(BUMP_WINDOW, BUMP_DESCRIPTION, BumpParams, TouchData, bump))
     registry.register(ActionSpec(SQUEEZE_WINDOW, SQUEEZE_DESCRIPTION, NoParams, TouchData, squeeze))

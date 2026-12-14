@@ -119,8 +119,11 @@ data class ModelChoice(
     val service: String = MOCK_ID,
     val model: String = "",
     val baseUrl: String = "",
+    val fastReplies: Boolean = true,
 ) {
     val isMock: Boolean get() = service == MOCK_ID
+    val supportsFastReplies get() = service == "gemini" && model.trim() == "gemini-3.8-flash"
+    val useFastReplies get() = supportsFastReplies && fastReplies
 }
 
 /**
@@ -150,6 +153,7 @@ fun buildProvider(
         structuredOutput = preset.structuredOutput,
         maxTokensField = preset.maxTokensField,
         insecureHosts = insecureHosts,
+        fastReplies = choice.useFastReplies,
     )
     return ApiProvider(model, options, log)
 }
@@ -159,5 +163,6 @@ fun describeChoice(choice: ModelChoice): String {
     if (choice.isMock) return "测试后端（不是真模型）"
     val preset = servicePreset(choice.service) ?: return "不认识的服务：${choice.service}"
     val model = choice.model.trim().ifEmpty { preset.defaultModel }
-    return if (model.isEmpty()) preset.label else "${preset.label} · $model"
+    val mode = if (choice.useFastReplies) " · 快速回复" else ""
+    return if (model.isEmpty()) preset.label else "${preset.label} · $model$mode"
 }

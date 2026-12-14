@@ -213,7 +213,8 @@ class ComputerPage(QWidget):
         pick.clicked.connect(self.choose_ffmpeg)
         self.download_button = QPushButton("下载 ffmpeg")
         self.download_button.clicked.connect(self.download_ffmpeg)
-        self.download_button.setVisible(media.can_download_ffmpeg())
+        if not media.can_download_ffmpeg():  # 还没有父窗口时不能 setVisible(True)：Windows 会给它单独弹一个小窗口，闪一下（1.32.0）
+            self.download_button.hide()
         ffmpeg_row.addWidget(self.ffmpeg_edit, 1)
         ffmpeg_row.addWidget(pick)
         ffmpeg_row.addWidget(self.download_button)

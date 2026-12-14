@@ -161,6 +161,131 @@ internal class Rig(
 }
 
 class AgentTest {
+    @Test
+    fun 电脑刚聊完就拿起手机要等本次同步并接最后一问一答() {
+        val memory = ati.core.memory.MemoryRig()
+        try {
+            val archive = ati.core.link.Archive(memory.store, "test")
+            val rig = Rig(config = AgentConfig.phone())
+            rig.agent.setPersona(ContextBuilder("系统", "决定", loadExampleCharacter(), rig.registry, rig.permissions,
+                desktop = { turn, _ -> archive.handoff(turn.texts.joinToString()) }))
+            rig.script.say(type("旧答复"), SILENT)
+            rig.body.userSays("之前在手机聊过")
+            rig.settle()
+            val now = rig.finished.single().atMs + 1000L
+            val refresh = ati.core.link.DesktopRefresh()
+            val previous = refresh.ticket()
+            rig.agent.userInput = refresh::request
+            rig.agent.waitingForDesktop = { refresh.waiting }
+            rig.body.userSays("继续刚才那个")
+            // 旧轮询晚到，接着只取到前半页，都不能当作已经追平。
+            assertTrue(refresh.received(previous, true))
+            val ticket = refresh.ticket()
+            val start = ati.core.link.Cursor("a".repeat(32), 0L)
+            fun page(after: ati.core.link.Cursor, more: Boolean, vararg rows: List<Any>) {
+                assertTrue(archive.accept(mapOf("after" to after.wire(), "end" to after.pos + rows.size,
+                    "more" to more, "rows" to rows.toList())))
+            }
+            page(start, true,
+                listOf("m", 1, now, "user", "先说苹果"), listOf("m", 2, now, "character", "前几轮先放下"),
+                listOf("m", 3, now, "user", "再说梨"), listOf("m", 4, now, "character", "梨也先放下"))
+            assertTrue(refresh.received(ticket, false))
+            rig.loop.advance(600)
+            assertEquals(1, rig.sent)
+            page(archive.want, false,
+                listOf("m", 5, now, "user", "最后选青梅"), listOf("m", 6, now, "user", "几颗"),
+                listOf("m", 7, now, "character", "先拿三颗"),
+                listOf("m", 8, now, "character", "等等" + "想".repeat(900) + "改成五颗"))
+            assertFalse(refresh.received(ticket, true))
+            rig.loop.advance(40)
+            assertEquals(2, rig.sent)
+            val input = rig.lastUserText()
+            var pos = -1
+            for (word in listOf("上一轮在电脑上", "先说苹果", "再说梨", "最后选青梅", "几颗", "先拿三颗", "改成五颗", "继续刚才那个")) {
+                val next = input.indexOf(word)
+                assertTrue(next > pos, word)
+                pos = next
+            }
+            assertTrue("用户上一次发来消息（电脑）" in input && "你上一次在窗口里打字（电脑）" in input)
+            assertFalse("青梅" in rig.script.requests.last().messages.first().content)
+        } finally {
+            memory.close()
+        }
+    }
+
+    @Test
+    fun 手机重开后按存档判断上一轮而不是总接电脑() {
+        val rig = Rig()
+        val pc = listOf(ati.core.link.Line(500, "user", "电脑话题"), ati.core.link.Line(600, "character", "电脑回应"))
+        var phone: Long? = null
+        val context = ContextBuilder("系统", "", loadExampleCharacter(), rig.registry, rig.permissions,
+            desktop = { _, _ -> ati.core.link.DesktopHistory(pc, emptyList(), phone, phone) })
+        fun prompt() = context.build(Turn(1, EVENT_USER_MESSAGE, listOf("接上"), emptyList(), 2000), emptyList(),
+            emptyMap()).messages.last().content
+        val first = prompt()
+        assertTrue("上一轮在电脑上" in first)
+        assertFalse("第一条消息" in first || "还没有在窗口里打过字" in first)
+        phone = 1000L
+        val later = prompt()
+        assertFalse("上一轮在电脑上" in later || "用户上一次发来消息（电脑）" in later)
+        assertTrue("不是最新一轮" in later)
+    }
+
+    @Test
+    fun 等电脑有上限且迟到不会再回一次() {
+        val rig = Rig(config = AgentConfig.phone())
+        val refresh = ati.core.link.DesktopRefresh()
+        rig.agent.userInput = refresh::request
+        rig.agent.waitingForDesktop = { refresh.waiting }
+        rig.script.say(SILENT, SILENT)
+        rig.body.userSays("慢网络")
+        rig.loop.advance(999)
+        assertEquals(0, rig.sent)
+        rig.loop.advance(1)
+        assertEquals(1, rig.sent)
+        refresh.received(refresh.ticket(), true)
+        rig.loop.advance(2000)
+        assertEquals(1, rig.sent)
+        refresh.failed()
+        rig.body.userSays("离线也聊")
+        rig.loop.advance(400)
+        assertEquals(2, rig.sent)
+    }
+
+    @Test
+    fun 手机单条发言四百毫秒开始请求() {
+        val rig = Rig(config = AgentConfig.phone())
+        rig.script.say(SILENT)
+        rig.body.userSays("先说一句")
+        rig.loop.advance(399)
+        assertEquals(0, rig.sent)
+        rig.loop.advance(1)
+        assertEquals(1, rig.sent)
+        rig.settle()
+    }
+
+    @Test
+    fun 手机合并连发但不长时间重启已发出的请求() {
+        val rig = Rig(config = AgentConfig.phone(), worker = Manual())
+        rig.script.say(SILENT, SILENT)
+        rig.body.userSays("第一句")
+        rig.loop.advance(300)
+        rig.body.userSays("第二句")
+        rig.loop.advance(350)
+        assertEquals(0, rig.sent)
+        rig.loop.advance(50)
+        assertEquals(1, rig.sent)
+        rig.loop.advance(1000)
+        rig.body.userSays("还有一句")
+        assertEquals(AgentState.THINKING, rig.agent.state)
+        assertEquals(1, rig.agent.waitingCount)
+        rig.manual.runAll()
+        rig.loop.advance(400)
+        rig.manual.runAll()
+        rig.settle()
+        assertEquals(listOf(listOf("第一句", "第二句"), listOf("还有一句")), rig.turns.map { it.texts })
+    }
+
 
     // ---- 最基本的一条线 ----
 
