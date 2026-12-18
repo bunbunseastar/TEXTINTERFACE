@@ -386,6 +386,8 @@ class PlainTalkSection(_Section):
     redo: bool = True
     #: 显示之前把破折号换成逗号（只改标点）
     fix_punctuation: bool = False
+    #: 除了程序本来就查的，还要查的说法（用户自己加的口头禅，2026-12-18）。说到一个算 3 分
+    words: list[str] = Field(default_factory=list)
 
 
 class MotionSection(_Section):

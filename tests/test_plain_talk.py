@@ -47,12 +47,35 @@ def test_plain_message_has_no_findings():
         ("[测试] 仿佛整个世界都安静了", "书面"),
         ("[测试] 有什么需要随时告诉我", "客服腔"),
         ("[测试] 慢慢来，这才是生活的意义。", "金句"),
+        ("[测试] 行，我认。", "口头禅"),
+        ("[测试] 那一下我没想到", "口头禅"),
+        ("[测试] 这事到头了", "口头禅"),
+        ("[测试] 稳稳接住", "口头禅"),
     ],
 )
 def test_each_kind_of_ai_tone_is_found(text, word):
     findings = check([text], "嗯")
     assert word in texts_of(findings)
     assert score_of(findings) > 0
+
+
+def test_pet_phrases_from_the_user_report():
+    """DeepSeek 常说的几个口头禅：以前每一轮都是 0 分，一次也不让她重说。"""
+    findings = check(["[测试] 行我认。", "[测试] 那一下是我没想到。", "[测试] 这事到头。"], "你刚才是不是生气了")
+    assert score_of(findings) >= 9 and all(f"「{w}」" in texts_of(findings) for w in ("我认", "那一下", "到头"))
+
+
+@pytest.mark.parametrize("text", ["我认识他", "我认为可以", "我承认了", "确认了一下", "到头来还是这样", "撞到头了", "我接你下班"])
+def test_ordinary_words_are_not_pet_phrases(text):
+    assert check([f"[测试] {text}"], "嗯") == []
+
+
+def test_user_words_are_checked_too():
+    assert check(["[测试] 收住吧"], "嗯") == []
+    findings = check(["[测试] 收住吧"], "嗯", ["收住", "", "懂了"])
+    assert texts_of(findings) == "用了 AI 聊天时爱说的口头禅：「收住」" and score_of(findings) == 3.0
+    guard = PlainTalkGuard(lambda: PlainTalkSection(words=["收住"]), lambda: True)
+    assert guard.review([say("[测试] 收住吧")], "嗯")[0] == 3.0 and guard.needs_redo(3.0)
 
 
 def test_parallel_and_couplet():
@@ -307,6 +330,9 @@ def test_box_saves_the_current_model_switch(qapp):
     assert "deepseek/deepseek-chat：关" in box.others_label.text()
     box.punct_box.setChecked(True)
     assert state["section"].fix_punctuation and "openai/gpt-4o" not in state["section"].models
+    box.words_edit.setText("收住、 懂了，收住")
+    box.words_edit.editingFinished.emit()
+    assert state["section"].words == ["收住", "懂了"] and box.words_edit.text() == "收住、懂了"
 
     state["model"] = ("mock", "")
     box.refresh()

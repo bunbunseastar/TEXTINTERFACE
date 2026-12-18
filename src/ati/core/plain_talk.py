@@ -5,7 +5,7 @@
 开着的时候两层：
 1. 内置提示词「说话的样子」（builtin_prompts/plain_talk.md，用户可以在「提示词」页改）加进系统提示词。不写台词。
 2. 程序检查她这一次要说的话（显示出来之前）：冒号、破折号、「不是…是…」、括号里的动作、排比、对仗、
-   书面词和客服腔、播报自己在干什么、说得太长。分数到了门槛，就把查出来的毛病告诉她，让她自己重说一次
+   书面词和客服腔、AI 爱说的口头禅（2026-12-18）、播报自己在干什么、说得太长。分数到了门槛，就把查出来的毛病告诉她，让她自己重说一次
    （最多多一次调用），两次里取毛病少的那次。不替她改写内容。
    可选：把破折号机械地换成逗号（默认关）。
 
@@ -44,7 +44,7 @@ class Finding:
 
 #: 书面、文艺、「AI 味」的词：说一次算一点
 WRITTEN_WORDS = (
-    "仿佛", "宛如", "宛若", "恍若", "似乎在", "某种", "本质上", "底色", "落地", "兜底", "托住", "接住", "赋能", "闭环", "维度",
+    "仿佛", "宛如", "宛若", "恍若", "似乎在", "某种", "本质上", "底色", "落地", "兜底", "托住", "赋能", "闭环", "维度",
     "层面", "此刻", "这一刻", "那一刻", "空气中", "心底", "灵魂", "星辰", "温柔地", "轻轻地", "静静地", "缓缓", "悄然",
     "嘴角", "眼底", "指尖", "微微一笑", "勾起", "轻笑", "叹了口气", "沉默片刻", "顿了顿", "目光", "氛围感", "仪式感",
     "说白了", "说到底", "归根结底", "某种意义上", "不得不说", "值得一提", "换句话说", "总的来说", "简单来说", "事实上",
@@ -53,6 +53,14 @@ WRITTEN_WORDS = (
 SERVICE_PHRASES = (
     "有什么需要", "随时告诉我", "随时找我", "随时叫我", "希望对你有帮助", "希望能帮到你", "我在这里", "我一直都在", "请问", "您",
     "为你服务", "如果你需要", "如果你愿意的话", "不客气", "很高兴为你", "有任何问题", "我理解你的感受", "你的感受很正常",
+)
+#: AI 聊天时爱说的口头禅（1.35.3）：只靠提示词挡不住，DeepSeek 照样一开口就说。每种 3 分（门槛默认 3 分，说一个就让她重说）。正常说法（我认识、承认了、到头来、撞到头……）不算
+_PET_PHRASES = (
+    re.compile(r"我不?认(?![识为得真出可定准错同知输领购养字])"),
+    re.compile(r"(?<![承确否公辨招默体指追误相])认了(?!认)"),
+    re.compile(r"(?:稳稳)?接住|我不?接(?=[。！，,!？?~～…\s]|$)"),
+    re.compile(r"那一下"),
+    re.compile(r"(?<![撞碰磕摸打砸敲拍])到头(?!来|发|顶|上|皮)"),
 )
 _NOT_BUT = re.compile(r"不是[^，。！？!?\n]{1,20}[，,、]?\s*(?:而)?是|这不叫[^。！？\n]{1,15}这叫|与其说[^。！？\n]{1,20}不如说")
 #: 圆括号、星号里写动作神态。方括号和【】多是标注，不算
@@ -93,8 +101,8 @@ def _couplet(clauses: list[str]) -> bool:
     return False
 
 
-def check(texts: list[str], user_text: str = "") -> list[Finding]:
-    """她这一次要说的几段话里，像 AI 腔的地方。没有就是空的。"""
+def check(texts: list[str], user_text: str = "", extra_words: tuple[str, ...] | list[str] = ()) -> list[Finding]:
+    """她这一次要说的几段话里，像 AI 腔的地方。没有就是空的。extra_words：用户在「模型配置」页加的、也要查的说法。"""
     texts = [text for text in texts if text and text.strip()]
     if not texts:
         return []
@@ -121,6 +129,12 @@ def check(texts: list[str], user_text: str = "") -> list[Finding]:
     service = [phrase for phrase in SERVICE_PHRASES if phrase in joined]
     if service:
         found.append(Finding("有客服腔：" + "、".join(f"「{p}」" for p in service[:4]), 2.0 * len(service)))
+    pet: list[str] = []
+    for pattern in _PET_PHRASES:
+        pet += [m.group(0) for m in pattern.finditer(joined) if m.group(0) not in pet][:1]
+    pet += [word for word in extra_words if word and word in joined and word not in pet]
+    if pet:
+        found.append(Finding("用了 AI 聊天时爱说的口头禅：" + "、".join(f"「{w}」" for w in pet[:6]), 3.0 * len(pet)))
     shaped = 0
     for text in texts:
         clauses = _clauses(text)
@@ -189,7 +203,8 @@ class PlainTalkGuard:
         """没开时为 None；开着时返回 (分数, 查出来的毛病)。"""
         if not self.active():
             return None
-        findings = check(spoken_texts(actions), user_text)
+        words = tuple(getattr(self._settings(), "words", ()) or ())
+        findings = check(spoken_texts(actions), user_text, words)
         return score_of(findings), findings
 
     def needs_redo(self, score: float) -> bool:

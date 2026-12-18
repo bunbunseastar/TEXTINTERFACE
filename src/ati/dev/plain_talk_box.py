@@ -3,14 +3,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QMessageBox
+import re
+
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QLineEdit, QMessageBox
 
 from ati.core.plain_talk import is_domestic, model_key
 from ati.settings.manager import PlainTalkSection
 
 INTRO = (
     "有些模型（多是国产模型）说话有一股「AI 腔」：冒号、破折号、句子太工整、金句、对仗、括号里写动作、客服腔、"
-    "书面词、播报自己在干什么、解释过头。开着的时候：系统提示词最后加上「说话的样子」（在「提示词」页可以改），"
+    "书面词、「我认」「那一下」这类口头禅、播报自己在干什么、解释过头。开着的时候：系统提示词最后加上「说话的样子」（在「提示词」页可以改），"
     "程序在她的话显示之前查一遍，毛病多就把毛病告诉她、让她自己重说一次（多一次调用），两次里用毛病少的。"
     "好模型用不着，关掉就行。按模型分开记：没设过的，国产模型默认开，其他默认关。"
 )
@@ -46,8 +48,12 @@ class PlainTalkBox(QGroupBox):
         self.threshold_box = QDoubleSpinBox()
         self.threshold_box.setRange(0.5, 50.0)
         self.threshold_box.setSingleStep(0.5)
-        self.threshold_box.setToolTip("冒号 1 分、破折号 1.5 分、「不是…是…」2 分、括号里的动作 1.5 分、客服腔 2 分……加起来到这个数就让她重说")
+        self.threshold_box.setToolTip("冒号 1 分、破折号 1.5 分、「不是…是…」2 分、括号里的动作 1.5 分、客服腔 2 分、口头禅 3 分……加起来到这个数就让她重说")
         form.addRow("到多少分让她重说", self.threshold_box)
+        self.words_edit = QLineEdit()
+        self.words_edit.setPlaceholderText("用顿号隔开，比如：收住、懂了")
+        self.words_edit.setToolTip("她老说、你不想听的说法。程序本来就查「我认」「认了」「接住」「那一下」「到头」，这里加别的。说到一个算 3 分")
+        form.addRow("还要查的说法", self.words_edit)
         self.punct_box = QCheckBox("显示之前把破折号换成逗号（只改标点）")
         form.addRow(self.punct_box)
         self.others_label = QLabel()
@@ -58,6 +64,7 @@ class PlainTalkBox(QGroupBox):
         self.redo_box.toggled.connect(lambda _on: self.store())
         self.punct_box.toggled.connect(lambda _on: self.store())
         self.threshold_box.editingFinished.connect(self.store)
+        self.words_edit.editingFinished.connect(self.store)
         self.refresh()
 
     def refresh(self) -> None:
@@ -74,6 +81,7 @@ class PlainTalkBox(QGroupBox):
             self.redo_box.setChecked(settings.redo)
             self.threshold_box.setValue(settings.threshold)
             self.punct_box.setChecked(settings.fix_punctuation)
+            self.words_edit.setText("、".join(settings.words))
             others = [f"{name}：{'开' if on else '关'}" for name, on in sorted(settings.models.items()) if name != key]
             self.others_label.setText("别的模型你设过的：" + "；".join(others) if others else "")
         finally:
@@ -90,8 +98,16 @@ class PlainTalkBox(QGroupBox):
             models[key] = on
         return settings.model_copy(update={
             "models": models, "redo": self.redo_box.isChecked(), "threshold": self.threshold_box.value(),
-            "fix_punctuation": self.punct_box.isChecked(),
+            "fix_punctuation": self.punct_box.isChecked(), "words": self.words(),
         })
+
+    def words(self) -> list[str]:
+        """「还要查的说法」一格里填的，去掉重复。"""
+        found: list[str] = []
+        for word in re.split(r"[、,，;；\s]+", self.words_edit.text()):
+            if word and word not in found:
+                found.append(word)
+        return found
 
     def store(self) -> None:
         if self._loading:
