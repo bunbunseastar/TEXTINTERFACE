@@ -5,9 +5,8 @@
 - 「去 AI 腔」的程序检查以前不认识「我认」「认了」「接住」「那一下」「到头」这类口头禅，换成 DeepSeek 时只靠提示词挡不住。现在说到一个算 3 分，默认门槛下说一个就让她重说。「我认识」「承认了」「到头来」这类正常说法不算。
 - 「设置 → 模型配置 → 去 AI 腔」新增「还要查的说法」，用顿号隔开，一个也算 3 分。
 - 自带提示词不再给替代说法（DeepSeek 会照抄，把它们变成新的口头禅），只列不要用的。自己改过 `prompts/system.md` 的，仍用自己那份。
-- 只有源代码更新；安装包仍是 1.35.0。
 
-English: the plain-talk checker now flags a few Chinese pet phrases (each scores 3, enough for one rephrase at the default threshold), you can add your own in the model settings, and the built-in prompt no longer suggests stock replacements. Source only; the Windows package is still 1.35.0.
+English: the plain-talk checker now flags a few Chinese pet phrases (each scores 3, enough for one rephrase at the default threshold), you can add your own in the model settings, and the built-in prompt no longer suggests stock replacements.
 
 ## [1.35.0] · 同住者和关系网 / Visits and relationships
 

@@ -6,7 +6,7 @@ An AI character who lives in a text window on your desktop. She has a persistent
 
 **Android 0.12.3** runs [independently](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android) or pairs with Windows on a trusted home network. [Download the Windows ZIP or Android APK](https://github.com/bunbunseastar/TEXTINTERFACE/releases).
 
-**Windows 1.35.0** runs on Windows 10 / 11. The user interface and the built-in prompts are in Chinese; the model can talk in any language your persona asks for.
+**Windows 1.35.3** runs on Windows 10 / 11. The user interface and the built-in prompts are in Chinese; the model can talk in any language your persona asks for.
 
 > **Note**: this is a vibe-coded project. All of the code was written by Claude Code and Codex; the author is not a programmer and only describes what they want, tries it out and decides what to keep.
 

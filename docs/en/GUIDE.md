@@ -215,7 +215,7 @@ In Settings → 「关系网」, click a line to inspect the view held by the pe
 
 ## Pairing with Android
 
-Run Windows 1.35.0 and Android 0.12.3 on your own devices on a trusted home network. Choose the same character. On Windows, select 「设置 → 手机联通 → 生成配对码」. On Android, open 「连接电脑」, enter the address and code, and select 「配对并同步」. Wait for 「已连接」. Keep the code private.
+Run Windows 1.35.0 or later and Android 0.12.3 on your own devices on a trusted home network. Choose the same character. On Windows, select 「设置 → 手机联通 → 生成配对码」. On Android, open 「连接电脑」, enter the address and code, and select 「配对并同步」. Wait for 「已连接」. Keep the code private.
 
 Completed text conversations and active memories sync in both directions, and desktop journals go to the phone. Relevant excerpts may reach your configured model service. Persona files, model keys and original media are not transferred. The most recently used device takes the lead for autonomous activity; sleep and emotions follow it. Both devices can run independently while disconnected. To remove received copies, unpair on both devices. Sync is not a backup.
 

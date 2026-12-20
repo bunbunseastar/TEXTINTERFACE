@@ -4,7 +4,7 @@
 
 一个住在桌面文字窗口里的 AI 角色。她有持续的记忆，会在你不说话的时候自己醒来，能用自己的窗口表达（打字、改字号和颜色、移动和缩放窗口、画小图），也可以选择沉默。不是桌宠，也不是聊天机器人。
 
-**电脑版 1.35.0**（Windows 10 / 11） · **安卓版 0.12.3**（安卓 8.0 及以上） · [下载安装包](https://github.com/bunbunseastar/TEXTINTERFACE/releases)
+**电脑版 1.35.3**（Windows 10 / 11） · **安卓版 0.12.3**（安卓 8.0 及以上） · [下载安装包](https://github.com/bunbunseastar/TEXTINTERFACE/releases)
 
 **同一个角色，两个窗口**：电脑关机后，[安卓版](https://github.com/bunbunseastar/TEXTINTERFACE/tree/main/android)仍可独立使用。想换设备接着聊，在可信的家庭网络里打开电脑「设置 → 手机联通」和手机「连接电脑」。[配对与同步范围](docs/USER_GUIDE.md#手机联通)
 
@@ -35,7 +35,7 @@
 
 **第一次用？看[图文教程](docs/TUTORIAL.md)**：从下载、填密钥到叫第二个角色，每一步都有截图。程序里也能打开：右键托盘图标 →「使用教程」。
 
-1. 在 [Releases](https://github.com/bunbunseastar/TEXTINTERFACE/releases) 下载 `Augustine-1.35.0-windows.zip`，解压整个文件夹，双击 `Augustine.exe`，不需要安装 Python。
+1. 在 [Releases](https://github.com/bunbunseastar/TEXTINTERFACE/releases) 下载 `Augustine-1.35.3-windows.zip`，解压整个文件夹，双击 `Augustine.exe`，不需要安装 Python。
 2. 如果下载的是源码，安装 [Python 3.12](https://www.python.org/downloads/)（勾选「Add python.exe to PATH」），解压后双击 `启动ATI.cmd`。第一次会联网安装依赖。详见[安装说明](docs/INSTALL.md)。
 3. 右键屏幕右下角的托盘图标 →「模型配置」：填一家模型服务的密钥（DeepSeek、智谱、OpenAI 兼容接口、Claude，或者本机的 Ollama），选模型，点「测试」，再点「应用并保存」。
 4. 在黑色窗口里输入文字，按 Enter。
